@@ -1,12 +1,17 @@
-"""POST /releases (feed). Spec §6.
+"""POST /releases (feed) — stage 2: ecosystems. Spec §Ecosystems / §Versions / §6.
 
-A package exists once it has a release. Releasing a package and version that are
-already released is 409 already_released. The (package, version) pair is stored
-under state["releases"][package][version] = day.
+A package is its ecosystem and its name together: libz in wren and libz in crane are
+two packages, each with its own releases. Body is {"ecosystem"?, "package", "version", "day"};
+without ecosystem the package is in plain. Releases are stored nested
+state["releases"][ecosystem][package] = {version_text_as_released: day}.
+Re-releasing the same version (same key, written differently) is 409 already_released.
 """
 from urllib.parse import urlsplit
 
-from app import route, load_state, save_state, LOCK, is_package_name, parse_version
+from app import route, load_state, save_state, LOCK, is_package_name
+from app import parse_version, parse_ecosystem
+
+ALLOWED_KEYS = {"ecosystem", "package", "version", "day"}
 
 
 @route("POST", "/releases")
@@ -22,13 +27,20 @@ def releases_post(self, query=None):
         body = self.body_json()
         if body is None:
             return
-        if set(body) != {"package", "version", "day"}:
-            return self.fail(422, "validation_failed", "body must carry exactly: package, version, day")
+        if set(body) - ALLOWED_KEYS:
+            return self.fail(422, "validation_failed", "body must carry only: ecosystem, package, version, day")
+        for key in ("package", "version", "day"):
+            if key not in body:
+                return self.fail(422, "validation_failed", f"body must carry: package, version, day{' (ecosystem optional)'}")
+
+        ecosystem = body.get("ecosystem", "plain")
+        if not isinstance(ecosystem, str) or parse_ecosystem(ecosystem) is None:
+            return self.fail(422, "validation_failed", "ecosystem must be one of: plain, wren, heron, crane")
 
         package, version, day = body["package"], body["version"], body["day"]
         if not is_package_name(package):
             return self.fail(422, "validation_failed", "bad package name")
-        if parse_version(version) is None:
+        if parse_version(version, ecosystem) is None:
             return self.fail(422, "validation_failed", "bad version")
         if isinstance(day, bool) or not isinstance(day, int) or day < 0:
             return self.fail(422, "validation_failed", "day must be an integer >= 0")
@@ -45,14 +57,16 @@ def releases_post(self, query=None):
             return
 
         state = load_state()
-        if version in state["releases"].get(package, {}):
-            payload = {"error": {"code": "already_released", "message": "already released"}}
-            self.store_response(caller, key, path, body, 409, payload)
-            save_state()
-            return self.send_json(409, payload)
+        versions = state["releases"].setdefault(ecosystem, {}).setdefault(package, {})
+        for existing_text in list(versions):
+            if parse_version(existing_text, ecosystem) == parse_version(version, ecosystem):
+                payload = {"error": {"code": "already_released", "message": "already released"}}
+                self.store_response(caller, key, path, body, 409, payload)
+                save_state()
+                return self.send_json(409, payload)
 
-        state["releases"].setdefault(package, {})[version] = day
-        payload = {"release": {"package": package, "version": version, "day": day}}
+        versions[version] = day
+        payload = {"release": {"ecosystem": ecosystem, "package": package, "version": version, "day": day}}
         self.store_response(caller, key, path, body, 201, payload)
         self.set_highest_day(day)
         save_state()

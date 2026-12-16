@@ -1,19 +1,18 @@
-"""POST /advisories, POST /advisories/{id}/exploited, GET /advisories/{id}. Spec §7.
+"""POST /advisories, POST /advisories/{id}/exploited, GET /advisories/{id} — stage 2.
+Spec §7 / §Ecosystems / §Versions.
 
-`ranges` holds 1-10 ranges of {"introduced": version|null, "fixed": version|null} with
-introduced older than fixed when both are versions. Severity is an integer 0-100 and
-likelihood an integer 0-1000. The package need not have a release yet. A known
-advisory_id is 409 already_exists. Accepted: 201 with {"advisory": {...}}.
-
-Exploiting an advisory sets its exploited_day; an already-flagged advisory is
-409 already_exploited. GET is ops-only.
+Body: {"advisory_id", "ecosystem"?, "package", "ranges", "severity", "likelihood", "day"};
+without ecosystem the package is in plain. Ranges' bounds are versions of the advisory's
+ecosystem (both bounds ≤ 64 chars). Ranges are stored and returned as published.
 """
 from urllib.parse import urlsplit
 
 from app import (
     route, load_state, save_state, LOCK,
-    is_package_name, is_id, parse_version, parse_range,
+    is_package_name, is_id, parse_version, parse_ecosystem, parse_range,
 )
+
+ALLOWED_KEYS = {"ecosystem", "advisory_id", "package", "ranges", "severity", "likelihood", "day"}
 
 
 def _delta(severity):
@@ -36,12 +35,13 @@ def _rng_covers(rng, version):
 
 
 def _rngs_of(advisory):
-    return [parse_range(r) for r in advisory["ranges"]]
+    return [parse_range(r, advisory["ecosystem"]) for r in advisory["ranges"]]
 
 
 def _advisory_json(a):
     return {
         "advisory_id": a["advisory_id"],
+        "ecosystem": a["ecosystem"],
         "package": a["package"],
         "ranges": a["ranges"],
         "severity": a["severity"],
@@ -52,22 +52,24 @@ def _advisory_json(a):
 
 
 def _open_exposures_for(state, advisory):
-    """Open one exposure per deployment that already runs advisory.package at a
-    version inside one of its ranges. opened_day = published_day."""
+    """Open one exposure per deployment that already runs the advisory's (ecosystem, package)
+    at a version inside one of its ranges. opened_day = published_day."""
     state.setdefault("exposures", [])
     rngs = _rngs_of(advisory)
     day = advisory["published_day"]
     delta = _delta(advisory["severity"])
     for dep in state["deployments"].values():
         version = None
+        pnpm = None
         for p in dep["packages"]:
-            if p["package"] == advisory["package"]:
+            if p["ecosystem"] == advisory["ecosystem"] and p["package"] == advisory["package"]:
                 version = p["version"]
+                pnpm = p
                 break
         if version is None:
             continue
-        version_t = parse_version(version)
-        if not any(_rng_covers(rng, version_t) for rng in rngs):
+        version_t = parse_version(version, advisory["ecosystem"])
+        if not any(_rng_covers(rng, version_t) for rng in rngs if rng is not None):
             continue
         already = any(
             e["deployment_id"] == dep["deployment_id"]
@@ -80,7 +82,8 @@ def _open_exposures_for(state, advisory):
         state["exposures"].append({
             "deployment_id": dep["deployment_id"],
             "advisory_id": advisory["advisory_id"],
-            "package": advisory["package"],
+            "ecosystem": pnpm["ecosystem"],
+            "package": pnpm["package"],
             "version": version,
             "opened_day": day,
             "fix_by": day + delta,
@@ -101,8 +104,15 @@ def advisories_post(self, query=None):
         body = self.body_json()
         if body is None:
             return
-        if set(body) != {"advisory_id", "package", "ranges", "severity", "likelihood", "day"}:
-            return self.fail(422, "validation_failed", "body must carry exactly: advisory_id, package, ranges, severity, likelihood, day")
+        if set(body) - ALLOWED_KEYS:
+            return self.fail(422, "validation_failed", "body must carry only: ecosystem, advisory_id, package, ranges, severity, likelihood, day")
+        for key in ("advisory_id", "package", "ranges", "severity", "likelihood", "day"):
+            if key not in body:
+                return self.fail(422, "validation_failed", "body must carry: advisory_id, package, ranges, severity, likelihood, day (ecosystem optional)")
+
+        ecosystem = body.get("ecosystem", "plain")
+        if not isinstance(ecosystem, str) or parse_ecosystem(ecosystem) is None:
+            return self.fail(422, "validation_failed", "ecosystem must be one of: plain, wren, heron, crane")
 
         advisory_id = body["advisory_id"]
         if not is_id(advisory_id):
@@ -114,7 +124,7 @@ def advisories_post(self, query=None):
         if not (1 <= len(body["ranges"]) <= 10):
             return self.fail(422, "validation_failed", "ranges must hold 1 to 10 ranges")
         for r in body["ranges"]:
-            if parse_range(r) is None:
+            if parse_range(r, ecosystem) is None:
                 return self.fail(422, "validation_failed", "bad range: {\"introduced\": version|null, \"fixed\": version|null}, introduced older than fixed when both")
         severity, likelihood, day = body["severity"], body["likelihood"], body["day"]
         if isinstance(severity, bool) or not isinstance(severity, int) or not (0 <= severity <= 100):
@@ -144,6 +154,7 @@ def advisories_post(self, query=None):
 
         advisory = {
             "advisory_id": advisory_id,
+            "ecosystem": ecosystem,
             "package": body["package"],
             "ranges": [{"introduced": r["introduced"], "fixed": r["fixed"]} for r in body["ranges"]],
             "severity": severity,
