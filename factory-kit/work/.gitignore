@@ -1,0 +1,8 @@
+jobs/*/evidence/
+.DS_Store
+node_modules/
+.msg/
+jobs/*/scratch/
+.df-usage.jsonl
+__pycache__/
+*.pyc

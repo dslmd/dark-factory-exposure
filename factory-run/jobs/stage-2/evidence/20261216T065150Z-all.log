@@ -1,0 +1,55 @@
+# df-check stage-2  label=all  only=all  started=20261216T065150Z  cwd=jobs/stage-2
+PASS AC1 health: 200
+PASS AC1 reset: 204; invalid body -> 422
+PASS AC1 auth: 401/403/404
+PASS AC1 tokens: 200 shape, 404
+FAIL AC1 releases: 201, 409 re-release, replay: release: want 201, got 422 {'error': {'code': 'validation_failed', 'message': 'body must carry exactly: package, version, day'}}
+FAIL AC1 advisories: 201, range validation, 409, exploited: advisory: want 201, got 422 {'error': {'code': 'validation_failed', 'message': 'body must carry exactly: advisory_id, package, ranges, severity, likelihood, day'}}
+FAIL AC1 scans: 200, dup -> 422, unknown_release -> 409: scan: want 200, got 409 {'error': {'code': 'unknown_release', 'message': 'package and version not released'}}
+FAIL AC1 exposures: open, ecosystems, fields: want 1 exposure, got 0: {'exposures': [], 'has_more': False}
+FAIL AC1 plans: 201, upgrade, already_planned 409: d1 upgraded to 1.2.0: {'day': 0, 'slots': 5, 'upgrades': []}
+FAIL AC1 summary: 200, counts: open_exposures: {'day': 0, 'open_exposures': 0, 'overdue': 0, 'exploited_open': 0, 'risk': 0}
+FAIL AC1 Idempotency-Key: replay exact, reuse -> 409: first: 422
+FAIL AC1 stale_time: 409 with the code: stale_time: 422 {'error': {'code': 'validation_failed', 'message': 'body must carry exactly: package, version, day'}}
+PASS AC1 validation: invalid plain versions, ecosystem
+FAIL AC1 export/import: foreign doc -> 422: import: want 204, got 422
+FAIL AC1 concurrency: 50 requests, all answered: concurrent answers: [('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422), ('release', 422)]
+FAIL AC1 restart persistence: state survives a hard kill: advisory before restart: 422
+FAIL AC2 ecosystem on releases (nested; plain+wren+heron libz distinct): wren release: 422 {'error': {'code': 'validation_failed', 'message': 'body must carry exactly: package, version, day'}}
+FAIL AC2 ecosystem on advisories (explicit + default plain): wren advisory: 422 {'error': {'code': 'validation_failed', 'message': 'body must carry exactly: advisory_id, package, ranges, severity, likelihood, day'}}
+FAIL AC3 unknown ecosystem -> 422 (release, advisory, scan, yank): yank: bad ecosystem -> want 422, got 404
+FAIL AC4 package = ecosystem and name (plain advisory blind to wren libz): wren scan: want 200, got 422
+FAIL AC5 every package-naming record carries ecosystem: want exposures, got {'exposures': [], 'has_more': False}
+FAIL AC6 packages sorted by ecosystem then package (strings): scan: 422 {'error': {'code': 'validation_failed', 'message': 'bad packages list (duplicate package or malformed entry)'}}
+FAIL AC7 GET /exposures?ecosystem= — filter, 422 on other values: wren filter contents: {'exposures': [], 'has_more': False}
+FAIL AC7 unknown (ecosystem, package, version) scan -> 409: wren libz 1.0.0 not released (plain): want 409, got 422
+FAIL AC8 version texts: per-ecosystem, >64 rejected, ranges in advisory's ecosystem: valid plain version 1.2.3: want 201, got 422
+FAIL AC9 same version, different text: wren build-meta, heron padding, crane revisions: first: 422
+FAIL AC10 records keep versions as written (release, ranges, packages, exposure): release keeps as written: 422 {'error': {'code': 'validation_failed', 'message': 'body must carry exactly: package, version, day'}}
+FAIL AC11 number definition: leading zero, 10 digits: wren rc: 422
+FAIL AC12 plain: MAJOR.MINOR.PATCH, component-wise order: plain version 1.0.0: want 201, got 422
+FAIL AC13 wren: text + comparison (no-prerelease newer): wren version '1.4.0': want 201, got 422
+FAIL AC14 heron: text + comparison (epoch, suffix order): heron version '2.0': want 201, got 422
+FAIL AC15 crane: text + order (epoch, upstream runs): crane version '1.2': want 201, got 422
+FAIL AC16 shared slots for wren/heron/crane package+version: shared slot: both deployments upgraded to 2.0: set()
+FAIL AC16 plain upgrades take own slots: plain upgrades take own slots: []
+PASS AC17 slots counted not upgrades (slots=0 -> empty plan)
+FAIL AC18 POST /yanks: 200, release named as it was released: yank: want 200, got 404 {'error': {'code': 'not_found', 'message': 'not_found'}}
+FAIL AC19 yank: unknown_release -> 409, already_yanked -> 409: unreleased: want 409, got 404
+FAIL AC20 yank: Idempotency-Key required, replay: missing idempotency key: want 422, got 404
+FAIL AC21 yanked release excluded from plans; scan may still report: yank: 404
+FAIL AC22 POST /freezes: 201, exact body: freeze: want 201, got 404 {'error': {'code': 'not_found', 'message': 'not_found'}}
+FAIL AC23 freeze: from >= day, until >= from -> 422: from < day: want 422, got 404
+FAIL AC24 freeze: 404 unknown/other team, Idempotency-Key, replay: missing idempotency key: want 422, got 404
+FAIL AC25 frozen deployment excluded from plans: freeze d1 on day 0: 404
+FAIL AC26 stage-1 document import (normalized to plain): KeyError: 'ecosystem'
+FAIL AC26 stage-2 document import as-is: stage-2 import: want 204, got 422
+FAIL AC27 GET /dashboard: 200, controls, no fleet before open, no external refs: GET /dashboard: want 200, got 404
+FAIL AC31 starting policy: per-ecosystem, oldest closing, released text: one upgrade: []
+MANUAL AC1 stage-1 requirements: harness run (Verifier/Integrator)
+MANUAL AC30 dashboard: additional elements permitted (Not a failure condition)
+MANUAL AC28/AC29 dashboard: data-testid fleet, error state, visibility before open (Verifier page check)
+MANUAL AC32 harness command: Verifier/Integrator run the request check
+MANUAL AC2/AC11..AC15: helper-level version-order checks (W1's check pins versions.py)
+SOME FAILED
+# exit code: 1

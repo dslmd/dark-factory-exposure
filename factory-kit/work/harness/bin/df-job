@@ -1,0 +1,36 @@
+#!/bin/bash
+# df-job: create and list job folders. One job = one folder jobs/<slug>/ with the team's files.
+#   harness/bin/df-job new <slug> "<title>"   create jobs/<slug>/ from harness/templates (PI Lead)
+#   harness/bin/df-job list                   list jobs, newest first
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+cmd=${1:-}
+case "$cmd" in
+  new)
+    slug=${2:-}; title=${3:-}
+    if ! [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || [ -z "$title" ]; then
+      echo 'usage: harness/bin/df-job new <slug> "<title>"   (slug: lowercase letters, digits, dashes)'; exit 2
+    fi
+    J="$ROOT/jobs/$slug"
+    if [ -e "$J" ]; then echo "jobs/$slug already exists: use it, or pick another slug"; exit 1; fi
+    mkdir -p "$J/evidence"
+    now=$(date -u +%Y-%m-%dT%H:%MZ)
+    for f in "$ROOT"/harness/templates/*; do
+      b=$(basename "$f")
+      /usr/bin/python3 -I -c 'import sys; t=open(sys.argv[1],encoding="utf-8").read(); open(sys.argv[2],"w",encoding="utf-8").write(t.replace("{{SLUG}}",sys.argv[3]).replace("{{TITLE}}",sys.argv[4]).replace("{{STARTED}}",sys.argv[5]))' \
+        "$f" "$J/$b" "$slug" "$title" "$now"
+    done
+    chmod +x "$J/check.sh"
+    echo "created jobs/$slug/ (started $now):"
+    (cd "$J" && ls -1 | sed 's/^/  /')
+    echo "next: PI Lead fills jobs/$slug/SPEC.md, then hands it to Architect"
+    ;;
+  list)
+    [ -d "$ROOT/jobs" ] || { echo "no jobs yet"; exit 0; }
+    ls -1t "$ROOT/jobs" 2>/dev/null | while read -r s; do
+      [ -f "$ROOT/jobs/$s/SPEC.md" ] || continue
+      printf '%-32s %s\n' "$s" "$(sed -n 's/^# //p' "$ROOT/jobs/$s/SPEC.md" | head -1)"
+    done
+    ;;
+  *) sed -n '2,4p' "$0" | sed 's/^# //'; exit 2;;
+esac

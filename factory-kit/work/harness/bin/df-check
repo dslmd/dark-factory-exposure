@@ -1,0 +1,51 @@
+#!/bin/bash
+# df-check: run a job's one-command test suite (jobs/<slug>/check.sh) and keep the evidence.
+#   harness/bin/df-check <slug>            every group (Integrator, final check)
+#   harness/bin/df-check <slug> W2         only the groups of the ACs that PLAN.md says W2 covers
+#                                          (also P1, W3a, W2-verify, ...): the exit code is about W2 alone
+#   harness/bin/df-check <slug> <label>    any other label (suite, integrate): every group
+# Prints every group's PASS/FAIL/SKIP/MANUAL line, then the failing output, then one verdict line.
+# The evidence log lands in jobs/<slug>/evidence/<UTC time>-<label>.log and this run's screenshots in
+# jobs/<slug>/evidence/<UTC time>-<label>/; quote those paths in hand-offs.
+# Timeout: DF_CHECK_TIMEOUT seconds (default 300).
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+slug=${1:-}; label=${2:-all}
+[ -n "$slug" ] || { echo "usage: harness/bin/df-check <slug> [item or label]"; exit 2; }
+J="$ROOT/jobs/$slug"
+[ -d "$J" ] || { echo "no such job: jobs/$slug (see: harness/bin/df-job list)"; exit 2; }
+[ -f "$J/check.sh" ] || { echo "jobs/$slug/check.sh does not exist yet (Test Author writes it)"; exit 2; }
+label=$(printf '%s' "$label" | tr -c 'A-Za-z0-9_-' '-')
+item=$(printf '%s' "$label" | sed -E 's/-.*$//')
+export DF_ONLY=""
+if [[ "$item" =~ ^[WP][0-9]+[a-z]?$ ]]; then
+  covers=$(awk -F'|' -v it="$item" '{c=$2; gsub(/[ `]/,"",c)} c==it {print $5}' "$J/PLAN.md" 2>/dev/null | grep -oE 'AC[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ *$//')
+  [ -n "$covers" ] || { echo "PLAN.md has no row for $item with ACs in its Covers column: nothing to check"; exit 2; }
+  DF_ONLY="$covers"; echo "checking $item only: $covers (from the Covers column of PLAN.md)"
+fi
+mkdir -p "$J/evidence"
+while :; do  # one log per run, even when two agents start the same label in the same second
+  ts=$(date -u +%Y%m%dT%H%M%SZ); log="$J/evidence/$ts-$label.log"
+  ( set -o noclobber; : > "$log" ) 2>/dev/null && break; sleep 1
+done
+export DF_EVIDENCE="evidence/$ts-$label"   # check.sh writes this run's screenshots here
+start=$(date +%s)
+(
+  echo "# df-check $slug  label=$label  only=${DF_ONLY:-all}  started=$ts  cwd=jobs/$slug"
+  # own process group, so a timeout also stops web-check/Chrome/servers started by check.sh
+  ( cd "$J" && /usr/bin/perl -e 'my $t = shift; my $pid = fork; if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
+      $SIG{ALRM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; waitpid($pid, 0); exit 142 };
+      alarm $t; waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "${DF_CHECK_TIMEOUT:-300}" /bin/bash ./check.sh )
+  rc=$?
+  echo "# exit code: $rc"
+  exit $rc
+) >"$log" 2>&1
+rc=$?
+secs=$(( $(date +%s) - start ))
+if grep -q '^FAIL: no tests written yet' "$log"; then echo "SUITE NOT READY: check.sh has no groups yet (Test Author is writing it)"; fi
+echo "groups:"; grep -E '^(PASS|FAIL|SKIP|MANUAL|NICE-FAIL) ' "$log" | sed 's/^/  /'
+if [ $rc -ne 0 ]; then echo "failing output (full log: see the path below):"; grep -vE '^(PASS|SKIP|MANUAL|NICE-FAIL) |^# ' "$log" | tail -n 30; fi
+[ $rc -eq 142 ] && echo "(killed after ${DF_CHECK_TIMEOUT:-300} s; the group running then was the one after the last PASS/FAIL line)"
+if [ $rc -eq 0 ]; then verdict=PASS; else verdict=FAIL; fi
+echo "df-check $slug${DF_ONLY:+ [$item: $DF_ONLY]}: $verdict (exit $rc, ${secs}s)  evidence: jobs/$slug/evidence/$(basename "$log")  screenshots: jobs/$slug/$DF_EVIDENCE/"
+exit $rc

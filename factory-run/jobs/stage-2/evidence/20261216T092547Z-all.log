@@ -1,0 +1,57 @@
+# df-check stage-2  label=all  only=all  started=20261216T092547Z  cwd=jobs/stage-2
+PASS AC1 health: 200
+PASS AC1 reset: 204; invalid body -> 422
+PASS AC1 auth: 401/403/404
+PASS AC1 tokens: 200 shape, 404
+PASS AC1 releases: 201, 409 re-release, replay
+PASS AC1 advisories: 201, range validation, 409, exploited
+PASS AC1 scans: 200, dup -> 422, unknown_release -> 409
+PASS AC1 exposures: open, ecosystems, fields
+PASS AC1 plans: 201, upgrade, already_planned 409
+PASS AC1 summary: 200, counts
+PASS AC1 Idempotency-Key: replay exact, reuse -> 409
+PASS AC1 stale_time: 409 with the code
+PASS AC1 validation: invalid plain versions, ecosystem
+PASS AC1 export/import: foreign doc -> 422
+PASS AC1 concurrency: 50 requests, all answered
+PASS AC1 restart persistence: state survives a hard kill
+PASS AC2 ecosystem on releases (nested; plain+wren+heron libz distinct)
+PASS AC2 ecosystem on advisories (explicit + default plain)
+PASS AC3 unknown ecosystem -> 422 (release, advisory, scan, yank)
+PASS AC4 package = ecosystem and name (plain advisory blind to wren libz)
+PASS AC5 every package-naming record carries ecosystem
+PASS AC5 example: spec record shapes — release/advisory/deployment/exposure/plan upgrade
+PASS AC6 packages sorted by ecosystem then package (strings)
+PASS AC7 GET /exposures?ecosystem= — filter, 422 on other values
+PASS AC7 unknown (ecosystem, package, version) scan -> 409
+PASS AC8 version texts: per-ecosystem, >64 rejected, ranges in advisory's ecosystem
+PASS AC9 same version, different text: wren build-meta, heron padding, crane revisions
+PASS AC10 records keep versions as written (release, ranges, packages, exposure)
+PASS AC11 number definition: leading zero, 10 digits
+PASS AC12 plain: MAJOR.MINOR.PATCH, component-wise order
+PASS AC13 wren: text + comparison (no-prerelease newer)
+PASS AC14 heron: text + comparison (epoch, suffix order)
+PASS AC15 crane: text + order (epoch, upstream runs)
+PASS AC16 shared slots for wren/heron/crane package+version
+PASS AC16 example: heron 2.0 on d1,d2,d3 one slot; heron 2.1 on d4 second; crane 2.0 third
+PASS AC16 plain upgrades take own slots
+PASS AC17 slots counted not upgrades (slots=0 -> empty plan)
+PASS AC18 POST /yanks: 200, release named as it was released
+PASS AC19 yank: unknown_release -> 409, already_yanked -> 409
+PASS AC20 yank: Idempotency-Key required, replay
+PASS AC21 yanked release excluded from plans; scan may still report
+PASS AC22 POST /freezes: 201, exact body
+PASS AC23 freeze: from >= day, until >= from -> 422
+PASS AC24 freeze: 404 unknown/other team, Idempotency-Key, replay
+PASS AC25 frozen deployment excluded from plans
+PASS AC26 stage-1 document import (normalized to plain)
+PASS AC26 stage-2 document import as-is
+PASS AC27 GET /dashboard: 200, controls, no fleet before open, no external refs
+PASS AC31 starting policy: per-ecosystem, oldest closing, released text
+MANUAL AC1 stage-1 requirements: harness run (Verifier/Integrator)
+MANUAL AC30 dashboard: additional elements permitted (Not a failure condition)
+MANUAL AC28/AC29 dashboard: data-testid fleet, error state, visibility before open (Verifier page check)
+MANUAL AC32 harness command: Verifier/Integrator run the request check
+MANUAL AC2/AC11..AC15: helper-level version-order checks (W1's check pins versions.py)
+ALL PASS
+# exit code: 0

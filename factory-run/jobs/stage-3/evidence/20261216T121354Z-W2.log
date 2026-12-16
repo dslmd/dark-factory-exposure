@@ -1,0 +1,57 @@
+# df-check stage-3  label=W2  only=AC13 AC14 AC15 AC16 AC18 AC7 AC8 AC9  started=20261216T121354Z  cwd=jobs/stage-3
+SKIP AC1 health: 200 (not this item)
+SKIP AC1 reset: 204; invalid body -> 422 (not this item)
+SKIP AC1 auth: 401/403/404 (not this item)
+SKIP AC1 tokens: 200 shape, 404 (not this item)
+SKIP AC1 releases: 201, 409 re-release, replay (not this item)
+SKIP AC1 advisories: 201, range validation, 409, exploited (not this item)
+SKIP AC1 scans: 200, dup -> 422, unknown_release -> 409 (not this item)
+SKIP AC1 exposures: open, ecosystems, fields (not this item)
+SKIP AC1 plans: 201, upgrade, already_planned 409 (not this item)
+SKIP AC1 summary: 200, counts (not this item)
+SKIP AC1 Idempotency-Key: replay exact, reuse -> 409 (not this item)
+SKIP AC1 stale_time: 409 with the code (not this item)
+SKIP AC1 validation: invalid plain versions, ecosystem (not this item)
+SKIP AC1 export/import: foreign doc -> 422 (not this item)
+SKIP AC1 concurrency: 50 requests, all answered (not this item)
+SKIP AC1 restart persistence: state survives a hard kill (not this item)
+SKIP AC2 ecosystem on releases (nested; plain+wren+heron libz distinct) (not this item)
+SKIP AC2 ecosystem on advisories (explicit + default plain) (not this item)
+SKIP AC3 unknown ecosystem -> 422 (release, advisory, scan, yank) (not this item)
+SKIP AC4 package = ecosystem and name (plain advisory blind to wren libz) (not this item)
+SKIP AC5 every package-naming record carries ecosystem (not this item)
+SKIP AC5 example: spec record shapes — release/advisory/deployment/exposure/plan upgrade (not this item)
+SKIP AC6 packages sorted by ecosystem then package (strings) (not this item)
+PASS AC7 GET /exposures?ecosystem= — filter, 422 on other values
+PASS AC7 unknown (ecosystem, package, version) scan -> 409
+PASS AC8 version texts: per-ecosystem, >64 rejected, ranges in advisory's ecosystem
+PASS AC9 same version, different text: wren build-meta, heron padding, crane revisions
+SKIP AC10 records keep versions as written (release, ranges, packages, exposure) (not this item)
+SKIP AC11 number definition: leading zero, 10 digits (not this item)
+SKIP AC12 plain: MAJOR.MINOR.PATCH, component-wise order (not this item)
+PASS AC13 wren: text + comparison (no-prerelease newer)
+PASS AC14 heron: text + comparison (epoch, suffix order)
+PASS AC15 crane: text + order (epoch, upstream runs)
+PASS AC16 shared slots for wren/heron/crane package+version
+PASS AC16 example: heron 2.0 on d1,d2,d3 one slot; heron 2.1 on d4 second; crane 2.0 third
+PASS AC16 plain upgrades take own slots
+SKIP AC17 slots counted not upgrades (slots=0 -> empty plan) (not this item)
+PASS AC18 POST /yanks: 200, release named as it was released
+SKIP AC19 yank: unknown_release -> 409, already_yanked -> 409 (not this item)
+SKIP AC20 yank: Idempotency-Key required, replay (not this item)
+SKIP AC21 yanked release excluded from plans; scan may still report (not this item)
+SKIP AC22 POST /freezes: 201, exact body (not this item)
+SKIP AC23 freeze: from >= day, until >= from -> 422 (not this item)
+SKIP AC24 freeze: 404 unknown/other team, Idempotency-Key, replay (not this item)
+SKIP AC25 frozen deployment excluded from plans (not this item)
+SKIP AC26 stage-1 document import (normalized to plain) (not this item)
+SKIP AC26 stage-2 document import as-is (not this item)
+SKIP AC27 GET /dashboard: 200, controls, no fleet before open, no external refs (not this item)
+SKIP AC31 starting policy: per-ecosystem, oldest closing, released text (not this item)
+MANUAL AC1 stage-1 requirements: harness run (Verifier/Integrator)
+MANUAL AC30 dashboard: additional elements permitted (Not a failure condition)
+MANUAL AC28/AC29 dashboard: data-testid fleet, error state, visibility before open (Verifier page check)
+MANUAL AC32 harness command: Verifier/Integrator run the request check
+MANUAL AC2/AC11..AC15: helper-level version-order checks (W1's check pins versions.py)
+ALL PASS
+# exit code: 0

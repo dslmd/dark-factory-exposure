@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// df-look: a second pair of eyes that does not know what the picture is meant to be.
+// Sends one image to the team's vision model with a neutral prompt and prints what it sees.
+// Use it before you judge your own visual work: if the description does not name the subject
+// unprompted, a viewer will not recognize it either.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+
+const HELP = `usage: harness/bin/df-look <image.png|.jpg> [--ask "question"] [--model ID]
+  default: a blind description (what is shown, what it is doing, what looks broken)
+  --ask Q  also answer one question about the image, e.g. --ask "Which animal is this?"
+  prints the model's answer; exit 0 answered, 2 could not run`;
+
+function die(msg) { console.error(`df-look: ${msg}`); process.exit(2); }
+const argv = process.argv.slice(2);
+if (!argv.length || argv.includes('-h') || argv.includes('--help')) { console.log(HELP); process.exit(argv.length ? 0 : 2); }
+let image = '', ask = '', model = '';
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === '--ask') ask = argv[++i] || die('--ask needs a question');
+  else if (a === '--model') model = argv[++i] || die('--model needs an id');
+  else if (a.startsWith('--')) die(`unknown option ${a}\n${HELP}`);
+  else if (!image) image = a;
+  else die(`unexpected argument ${a}`);
+}
+if (!fs.existsSync(image)) die(`no such file: ${image}`);
+const ext = path.extname(image).toLowerCase();
+const mime = ext === '.png' ? 'image/png' : (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg' : die('image must be .png or .jpg');
+
+// Endpoint and key come from the workspace's opencode.json, the same ones the agents use.
+function findConfig(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    const p = path.join(d, 'opencode.json');
+    if (fs.existsSync(p)) return p;
+    if (d === path.dirname(d)) return '';
+  }
+}
+const cfgPath = findConfig(path.join(__dirname, '..', '..'));
+if (!cfgPath) die('opencode.json not found above the harness folder');
+const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+const providers = cfg.providers || cfg.provider || {};
+const pname = String(cfg.model || '').split('/')[0];
+const prov = providers[pname] || Object.values(providers)[0] || die('no provider in opencode.json');
+const settings = prov.settings || prov.options || {};
+const baseURL = String(settings.baseURL || '').replace(/\/$/, '') || die('provider has no baseURL');
+let key = String(settings.apiKey || '');
+const fileRef = /^\{file:(.+)\}$/.exec(key);
+if (fileRef) key = fs.readFileSync(fileRef[1].replace(/^~(?=\/)/, os.homedir()), 'utf8').trim();
+if (!model) model = String(cfg.model || '').split('/').slice(1).join('/') || die('no model given and none in opencode.json');
+
+const blind = 'Describe this image plainly for someone who cannot see it. It may be several frames of an ' +
+  'animation placed side by side. Say: what the main subject is (be specific: which animal, object or person), ' +
+  'what it is doing, what else is in the scene, and anything that looks wrong (parts detached, floating, ' +
+  'overlapping wrongly, cut off, distorted, hard to recognize). Describe only what is visible; do not guess what ' +
+  'it was meant to be. At most eight short lines.';
+const text = ask ? `${blind}\n\nThen answer this question on a last line that starts with "ANSWER:": ${ask}` : blind;
+
+// Usage log: one JSON line per call the model answered (HTTP 2xx: its tokens are spent even when the answer is
+// rejected below), in .df-usage.jsonl next to the opencode.json used. Never the key, the image or the prompt.
+// Prints nothing and never changes the exit code.
+function logUsage(raw) {
+  try {
+    let reply = null;
+    try { reply = JSON.parse(raw); } catch { /* not JSON: usage unknown */ }
+    const usage = (reply && typeof reply.usage === 'object' && reply.usage) || {};
+    const count = (v) => (Number.isFinite(v) ? v : null);
+    const line = {
+      ts: new Date().toISOString(),
+      model: (reply && typeof reply.model === 'string' && reply.model) || model,
+      prompt_tokens: count(usage.prompt_tokens),
+      completion_tokens: count(usage.completion_tokens),
+    };
+    fs.appendFileSync(path.join(path.dirname(cfgPath), '.df-usage.jsonl'), JSON.stringify(line) + '\n');
+  } catch { /* a usage log that cannot be written must not change what df-look prints or returns */ }
+}
+const body = {
+  model, temperature: 0.2, max_tokens: 4000, // the model reasons first; 1200 left some answers empty
+  messages: [{ role: 'user', content: [
+    { type: 'text', text },
+    { type: 'image_url', image_url: { url: `data:${mime};base64,${fs.readFileSync(image).toString('base64')}` } },
+  ] }],
+};
+
+(async () => {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 180000);
+  let res;
+  try {
+    res = await fetch(`${baseURL}/chat/completions`, {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { die(`request failed: ${e.message}`); } finally { clearTimeout(timer); }
+  const raw = await res.text();
+  if (!res.ok) die(`HTTP ${res.status}: ${raw.slice(0, 300)}`);
+  logUsage(raw);
+  let out = '';
+  let finish = '';
+  try { const c = JSON.parse(raw).choices[0]; out = c.message.content || ''; finish = c.finish_reason; } catch { die(`unexpected reply: ${raw.slice(0, 300)}`); }
+  out = out.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  if (!out || finish === 'length') die(`no complete answer (finish_reason ${finish || '?'}): run df-look again`);
+  if (ask && !/ANSWER:/.test(out)) die('the answer line is missing: run df-look again');
+  console.log(`df-look ${path.basename(image)} (model ${model}, not told what it should show):`);
+  console.log(out || '(empty answer)');
+})();

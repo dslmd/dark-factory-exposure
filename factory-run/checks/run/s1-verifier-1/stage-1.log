@@ -1,0 +1,5 @@
+$ /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/.venv/bin/python -m pytest /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test/stage_1 --base-url http://127.0.0.1:65177 -p harness.plugin --rootdir /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test -q --control-dir /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s1-verifier-1/control --implementation-stage 1 --harness-summary /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s1-verifier-1/stage-1.counts.json
+
+........                                                                                                                                                                                         [100%]
+8 passed in 3.18s
+

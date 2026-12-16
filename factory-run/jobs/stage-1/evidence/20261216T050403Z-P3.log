@@ -1,0 +1,33 @@
+# df-check stage-1  label=P3  only=AC9  started=20261216T050403Z  cwd=jobs/stage-1
+SKIP AC1 GET /health -> 200 (not this item)
+SKIP AC3 reset: 204; invalid body -> 422, changes nothing (not this item)
+SKIP AC2 auth: 401/403, team 404 for other team's deployment (not this item)
+SKIP AC4 POST /tokens: 200 shape, 404, 409 token_taken, old token dies (not this item)
+SKIP AC5 POST /releases: 201; re-release -> 409 already_released (not this item)
+SKIP AC6 releases/advisories validation and exploited flag (not this item)
+SKIP AC7 scans/changes: 200, 422 dup, 409 unknown_release, changes (not this item)
+SKIP AC8 exposures: lifecycle, order, paging, team view (not this item)
+SKIP AC8 exposure flags: exploited (not this item)
+PASS AC9 plans: 201, slots bounds, one-per-day, empty plan
+SKIP AC10 summary: counts, risk math (not this item)
+SKIP AC11 Idempotency-Key: missing/invalid -> 422, replay, reuse -> 409 (not this item)
+SKIP AC12 export/import round trip, foreign doc -> 422 (not this item)
+SKIP AC13 stale_time: 409, retry replay (not this item)
+SKIP AC14 validation: version, package name, body shape, 404s (not this item)
+SKIP AC15 concurrency + restart persistence (not this item)
+SKIP AC4 §5 example: POST /tokens → 200, exact body (not this item)
+SKIP AC5 §6 example: POST /releases → 201, exact body (not this item)
+SKIP AC6 §7 example: POST /advisories → 201, exact body (not this item)
+SKIP AC6 §7 example: exploited → 200, exact body (not this item)
+SKIP AC6 §7 example: GET /advisories/{id} → 200, exact body (not this item)
+SKIP AC7 §8 example: scans → 200, exact body (not this item)
+SKIP AC7 §8 example: GET /deployments/{id} → 200, exact body (team own + ops) (not this item)
+SKIP AC7 §8 example: changes → 200, exact body (not this item)
+SKIP AC8 §9 example: GET /exposures → 200, exact body (not this item)
+PASS AC9 §10 example: POST /plans → 201, exact body
+SKIP AC10 §11 example: GET /summary → 200, exact body + keys (not this item)
+SKIP AC11 §12 example: replay returns the first response exactly (not this item)
+SKIP AC13 §12 example: a stale retry is replayed, not refused (§3/§12) (not this item)
+MANUAL AC16 stage gate: Verifier/Integrator run the harness command
+ALL PASS
+# exit code: 0

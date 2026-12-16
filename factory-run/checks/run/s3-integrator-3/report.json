@@ -1,0 +1,120 @@
+{
+  "revision": "7529fb93b0b85ac2b584dd00689d84128a89dc30",
+  "track": "exposure",
+  "stages": {
+    "1": "pass",
+    "2": "pass",
+    "3": "pass"
+  },
+  "highest_contiguous": 3,
+  "started_at": "2026-12-16T16:00:00.733127+00:00",
+  "finished_at": "2026-12-16T16:00:11.098921+00:00",
+  "schema_version": 2,
+  "run_id": "0200baa339c94243ae0290ddd660f866",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "70112a7789b7a5dadcb54dfa8b40fbf307b6c440e65cf6664b4f4a662a3dc004",
+  "suite_digests": {
+    "1": "1cf6c8014529136faaf13d7338ca00ae81ae16df5b0d64e971c86230c047e119",
+    "2": "46ab40095fb0473344d709afc80abc6e7a7bdb0c1a80a4bc3ffb712b5af67d89",
+    "3": "5f845ed16ddf9e455f36e5dba90aff3c3a35c07cd1d8578d3a7b07960e8d10f8"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 8,
+          "total": 8
+        }
+      }
+    },
+    "2": {
+      "collected": 12,
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 12,
+          "total": 12
+        }
+      }
+    },
+    "3": {
+      "collected": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_3/test_sample.py": {
+          "passed": 6,
+          "total": 6
+        }
+      }
+    }
+  },
+  "implementation_stage": "3",
+  "overshoot": null,
+  "claimed_stage": "3",
+  "share": 1.0,
+  "upgrade_sources": {
+    "2": {
+      "folder": "/Users/yuweisun/dark-factory/hack/band-work/result/stage-1",
+      "revision": "7529fb93b0b85ac2b584dd00689d84128a89dc30"
+    },
+    "3": {
+      "folder": "/Users/yuweisun/dark-factory/hack/band-work/result/stage-2",
+      "revision": "7529fb93b0b85ac2b584dd00689d84128a89dc30"
+    },
+    "4": {
+      "folder": "/Users/yuweisun/dark-factory/hack/band-work/result/stage-3",
+      "revision": "7529fb93b0b85ac2b584dd00689d84128a89dc30"
+    }
+  },
+  "probe": {
+    "suite": "4",
+    "status": "fail",
+    "checks": {
+      "collected": 6,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_4/test_sample.py": {
+          "passed": 0,
+          "total": 6
+        }
+      }
+    }
+  }
+}

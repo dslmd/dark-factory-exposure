@@ -1,0 +1,96 @@
+{
+  "revision": "e6989fd074b9afb1f1d19f004ea2fa94ebb590ce",
+  "track": "exposure",
+  "stages": {
+    "1": "fail",
+    "2": "fail"
+  },
+  "highest_contiguous": 0,
+  "started_at": "2026-12-16T07:35:03.271010+00:00",
+  "finished_at": "2026-12-16T07:35:38.938822+00:00",
+  "schema_version": 2,
+  "run_id": "026041d4a599433286653d644828180c",
+  "mode": "host",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "7893aa7484126305fd998cf6a7b6f4b47499b9fb937a2a0fbffaef49022144e0",
+  "suite_digests": {
+    "1": "1cf6c8014529136faaf13d7338ca00ae81ae16df5b0d64e971c86230c047e119",
+    "2": "46ab40095fb0473344d709afc80abc6e7a7bdb0c1a80a4bc3ffb712b5af67d89"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 6,
+      "failed": 2,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 6,
+          "total": 8
+        }
+      }
+    },
+    "2": {
+      "collected": 12,
+      "passed": 8,
+      "failed": 4,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 8,
+          "total": 12
+        }
+      }
+    }
+  },
+  "implementation_stage": "2",
+  "overshoot": null,
+  "claimed_stage": "2",
+  "share": 0.7083333333333333,
+  "upgrade_sources": {
+    "2": {
+      "folder": "/Users/yuweisun/dark-factory/hack/band-work/result/stage-1",
+      "revision": "e6989fd074b9afb1f1d19f004ea2fa94ebb590ce"
+    },
+    "3": {
+      "folder": "/Users/yuweisun/dark-factory/hack/band-work/result/stage-2",
+      "revision": "e6989fd074b9afb1f1d19f004ea2fa94ebb590ce"
+    }
+  },
+  "probe": {
+    "suite": "3",
+    "status": "fail",
+    "checks": {
+      "collected": 6,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_3/test_sample.py": {
+          "passed": 0,
+          "total": 6
+        }
+      }
+    }
+  }
+}

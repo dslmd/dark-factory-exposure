@@ -1,0 +1,102 @@
+$ /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/.venv/bin/python -m pytest /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test/stage_4 --base-url http://127.0.0.1:52921 -p harness.plugin --rootdir /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test -q --control-dir /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-verifier-1/control --previous-base-url http://127.0.0.1:53139 --implementation-stage 4 --harness-summary /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-verifier-1/stage-4.counts.json
+
+F..F.F                                                                                                                                                                                           [100%]
+=============================================================================================== FAILURES ===============================================================================================
+__________________________________________________________________________ test_an_amendment_changes_what_an_advisory_covers ___________________________________________________________________________
+
+libz = namespace(body={'teams': [{'team_id': 't1', 'token': 'team-token-t1'}, {'team_id': 't2', 'token': 'team-token-t2'}], '...87490>, ops=<harness.http.Api object at 0x107a2c180>, team=<built-in method __getitem__ of dict object at 0x1078eca80>)
+post = <function post.<locals>._post at 0x107a0e980>
+
+    def test_an_amendment_changes_what_an_advisory_covers(libz, post):
+        assert_status(post(libz.scanner, "/deployments/d1/scans", {
+            "day": 2, "packages": [{"package": "libz", "version": "1.1.0"}]}), 200)
+        amended = assert_status(post(libz.feed, "/advisories/A1/amendments", {
+            "day": 3, "ranges": [{"introduced": None, "fixed": "1.2.0"}]}), 200).json()["advisory"]
+        assert amended["amended_day"] == 3 and amended["withdrawn_day"] is None
+>       assert [(e["deployment_id"], e["opened_day"]) for e in listed(libz)] == [("d1", 3), ("d3", 0)]
+E       AssertionError: assert [('d1', 2), ('d3', 0)] == [('d1', 3), ('d3', 0)]
+E         
+E         At index 0 diff: ('d1', 2) != ('d1', 3)
+E         Use -v to get more diff
+
+challenges/exposure/test/stage_4/test_sample.py:42: AssertionError
+_______________________________________________________________________________ test_an_accepted_exposure_weighs_nothing _______________________________________________________________________________
+
+libz = namespace(body={'teams': [{'team_id': 't1', 'token': 'team-token-t1'}, {'team_id': 't2', 'token': 'team-token-t2'}], '...53280>, ops=<harness.http.Api object at 0x107a5b2f0>, team=<built-in method __getitem__ of dict object at 0x107a6c780>)
+post = <function post.<locals>._post at 0x107a709e0>
+
+    def test_an_accepted_exposure_weighs_nothing(libz, post):
+>       accepted = assert_status(post(libz.team("t1"), "/acceptances", {
+            "deployment_id": "d3", "advisory_id": "A1", "until": 20, "day": 5}), 201).json()
+
+challenges/exposure/test/stage_4/test_sample.py:69: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+resp = <Response [404 Not Found]>, expected = 201
+
+    def assert_status(resp: httpx.Response, expected: int) -> httpx.Response:
+        """Assert the response status, reporting the request and body on failure."""
+>       assert resp.status_code == expected, \
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            f"expected {expected}, got {resp.status_code}. {_describe(resp)}"
+E       AssertionError: expected 201, got 404. POST /acceptances -> 404 '{"error": {"code": "not_found", "message": "not_found"}}'
+
+harness/http.py:116: AssertionError
+_____________________________________________________________________________ test_a_small_quarter_with_revisions_adds_up ______________________________________________________________________________
+
+service = <world_1.Http object at 0x1078f2e40>
+
+    def test_a_small_quarter_with_revisions_adds_up(service):
+        played = sim.World(sim.make_quarter(5, deployments=24, teams=3, packages=14,
+                                            advisories=50, days=28), service, stage=4)
+>       played.play()
+
+challenges/exposure/test/stage_4/test_sample.py:88: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+challenges/exposure/test/world_1.py:656: in play
+    self.step()
+challenges/exposure/test/world_4.py:348: in step
+    return world_1.World.step(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+challenges/exposure/test/world_1.py:618: in step
+    self.plan(events["slots"])
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <world_4.World object at 0x1078f1be0>, slots = 18
+
+    def plan(self, slots: int) -> None:
+        """Ask for the day's plan, hold it to rules 3 and 4 of spec §1, and carry it out."""
+        answer = self.send("/plans", self.ops, {"day": self.day, "slots": slots}, 201)
+        plan = answer.get("plan") if isinstance(answer, dict) else None
+        if not isinstance(plan, dict) or plan.get("day") != self.day or \
+                plan.get("slots") != slots or not isinstance(plan.get("upgrades"), list):
+            raise WorldError(f"day {self.day}: a plan must echo its day and slots: {answer}")
+        upgrades, done = plan["upgrades"], set()
+        for upgrade in upgrades:
+            self.allowed(upgrade, done)
+        taken = self.cost(upgrades)
+        if taken > slots:
+            raise WorldError(f"day {self.day}: {len(upgrades)} upgrades take {taken} slots "
+                             f"of {slots}")
+        problem = self.conflict(upgrades)  # pylint: disable=assignment-from-none
+        if problem:
+            raise WorldError(f"day {self.day}: {problem}")
+        if taken < slots:
+            for deployment_id, advisory_id, e in self.pairs():
+                if (deployment_id, e["package"]) not in done and \
+                        self.windowed(deployment_id) and self.owed(deployment_id, advisory_id):
+                    closing = self.closing(upgrades, slots, done, deployment_id,
+                                           self.closers(advisory_id, e), e["package"])
+                    if closing:
+>                       raise WorldError(
+                            f"day {self.day}: {taken} of {slots} slots used while {closing} "
+                            f"would close {advisory_id}")
+E                       world_1.WorldError: day 3: 0 of 18 slots used while [{'deployment_id': 'd022', 'ecosystem': 'wren', 'package': 'lib002', 'version': '1.0.3'}] would close ADV-0006
+
+challenges/exposure/test/world_1.py:728: WorldError
+======================================================================================= short test summary info ========================================================================================
+FAILED challenges/exposure/test/stage_4/test_sample.py::test_an_amendment_changes_what_an_advisory_covers - AssertionError: assert [('d1', 2), ('d3', 0)] == [('d1', 3), ('d3', 0)]
+FAILED challenges/exposure/test/stage_4/test_sample.py::test_an_accepted_exposure_weighs_nothing - AssertionError: expected 201, got 404. POST /acceptances -> 404 '{"error": {"code": "not_found", "...
+FAILED challenges/exposure/test/stage_4/test_sample.py::test_a_small_quarter_with_revisions_adds_up - world_1.WorldError: day 3: 0 of 18 slots used while [{'deployment_id': 'd022', 'ecosystem': 'wr...
+3 failed, 3 passed in 0.78s
+

@@ -1,0 +1,177 @@
+#!/bin/bash
+# df-status: facts about a job, read from its files and evidence (not from anyone's memory).
+#   harness/bin/df-status [slug]     (default: the newest job)
+# Shows elapsed time against the SPEC time budget, the latest check, each work item's state
+# (files, hand-off, verdict, minutes since its last change), recently changed files, and
+# NEEDS ATTENTION lines naming who must act next. Steward patrols with it; PI Lead reports from it.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+slug=${1:-$(ls -1t "$ROOT/jobs" 2>/dev/null | grep -v '^\.' | head -1)}
+J="$ROOT/jobs/$slug"
+[ -n "$slug" ] && [ -f "$J/SPEC.md" ] || { echo "no job found (harness/bin/df-job list)"; exit 2; }
+/usr/bin/python3 -I - "$J" "$slug" "$ROOT" <<'EOF'
+import os, re, sys, time, glob, subprocess, datetime as dt
+J, slug, ROOT = sys.argv[1], sys.argv[2], sys.argv[3]
+now = time.time()
+IDLE_MIN = 15  # minutes without progress before someone is nudged
+
+def read(name):
+    p = os.path.join(J, name)
+    return open(p, encoding="utf-8", errors="replace").read() if os.path.exists(p) else ""
+def mins(t): return (now - t) / 60
+def mtime(p): return os.path.getmtime(p) if os.path.exists(p) else None
+
+spec, plan, review, handoff = read("SPEC.md"), read("PLAN.md"), read("REVIEW.md"), read("HANDOFF.md")
+title = (re.search(r"^# (.+)$", spec, re.M) or [None, slug])[1]
+print(f"job {slug}: {title}")
+attention = []
+closed = re.search(r"^Status:\s*DONE.*$", spec, re.M)   # PI Lead writes "Status: DONE <time>" in SPEC.md with [DONE]
+
+# ---- time ----
+started = re.search(r"Started:\s*(\d{4}-\d\d-\d\dT\d\d:\d\dZ)", spec)
+budget = re.search(r"Time budget:\s*(\d+)\s*min", spec)
+frozen = re.search(r"\[FREEZE\]", plan) is not None   # Architect logs "- (time) [FREEZE] dropped ..." in PLAN.md
+if started:
+    t0 = dt.datetime.strptime(started[1], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc).timestamp()
+    el = mins(t0)
+    line = f"elapsed {el:.0f} min"
+    if budget:
+        b = int(budget[1]); line += f" of {b} min budget ({100 * el / b:.0f}%)"
+        if el >= b: line += "  -> OVER BUDGET: deliver what passes now"
+        elif el >= 0.75 * b: line += "  -> FEATURE FREEZE time"
+        if el >= b and not closed:
+            attention.append(("PI Lead", f"time is up ({100 * el / b:.0f}%): send [DONE] now with what is committed and the known gaps, and write 'Status: DONE' in SPEC.md (rule 23)"))
+        elif el >= 0.75 * b and not frozen and not closed:
+            attention.append(("PI Lead", f"time is at {100 * el / b:.0f}% of the budget and PLAN.md records no freeze: send [FREEZE] (rule 23)"))
+    print(line)
+
+# ---- checks ----
+logs = sorted(glob.glob(os.path.join(J, "evidence", "*.log")), key=os.path.getmtime)
+def label(p): return re.sub(r"^\d{8}T\d{6}Z-", "", os.path.basename(p))[:-4]
+def last_log(lab):
+    xs = [p for p in logs if label(p).lower() == lab.lower()]
+    return xs[-1] if xs else None
+def rc_of(p):
+    rc = re.findall(r"# exit code: (\d+)", open(p, encoding="utf-8", errors="replace").read())
+    return rc[-1] if rc else "?"
+if logs:
+    print(f"latest check: {os.path.basename(logs[-1])}  exit {rc_of(logs[-1])}  ({mins(mtime(logs[-1])):.0f} min ago)")
+else:
+    print("latest check: none yet")
+suite_ready = os.path.exists(os.path.join(J, "check.sh")) and not re.search(r'^\s*echo "FAIL: no tests written yet"', read("check.sh"), re.M)
+
+# ---- items ----
+rows = []
+for l in plan.splitlines():
+    m = re.match(r"\|\s*((?:W|P|T)\d+[a-z]?)\s*\|(.*)", l.strip())
+    if not m: continue
+    cells = [c.strip() for c in m[2].split("|")]
+    while len(cells) < 5: cells.append("")
+    rows.append((m[1], cells[0], cells[1], cells[3], cells[2], "dropped" in l.lower()))
+def files_of(cell):
+    xs = re.findall(r"`([^`]+)`", cell) or re.split(r"[,\s]+", cell)
+    xs = [re.sub(r"^(\./)?jobs/" + re.escape(slug) + "/", "", x.strip()) for x in xs]
+    return [x for x in xs if x and ("/" in x or "." in x)]
+verdicts = {}
+for l in review.splitlines():
+    m = re.match(r"\|\s*(AC\d+)\s*\|\s*([A-Z]+)\s*\|\s*([^|]*)\|", l.strip())
+    if not m: continue
+    for it in re.findall(r"\b((?:W|P)\d+[a-z]?)\b", m[3]):
+        verdicts.setdefault(it, []).append(m[2])
+handed = set(re.findall(r"^##\s*((?:W|P)\d+[a-z]?)\b", handoff, re.M))
+plan_age = mins(mtime(os.path.join(J, "PLAN.md"))) if rows else None
+
+if rows:
+    print("items (state, minutes since its files last changed):")
+nice = set(re.findall(r"^\|\s*(AC\d+)\s*\|\s*Nice\s*\|", spec, re.M))
+nudged = set(); inflight = []; nice_waiting = []
+for item, owner, fcell, deps, covers, dropped in rows:
+    fs = [os.path.join(ROOT, f) if not os.path.exists(os.path.join(J, f)) and os.path.exists(os.path.join(ROOT, f)) else os.path.join(J, f) for f in files_of(fcell)]  # job- or workspace-relative
+    def real(p):  # a one-line "// stub" written by W1 does not count as started
+        if not os.path.exists(p): return False
+        if os.path.getsize(p) < 200:
+            head = open(p, encoding="utf-8", errors="replace").read().strip().lower()
+            if head.startswith("// stub") or head.startswith("/* stub") or head.startswith("<!-- stub"): return False
+        return True
+    present = [p for p in fs if real(p)]
+    last = max([mtime(p) for p in present], default=None)
+    v = verdicts.get(item, [])
+    if item.startswith("T"):
+        state = "suite ready" if suite_ready else "no suite yet"
+    elif v and all(x == "APPROVED" for x in v): state = "APPROVED"
+    elif "BLOCKED" in v: state = "BLOCKED"
+    elif item in handed: state = "handed off, waiting for verdict"
+    elif dropped: state = "dropped"
+    elif present and (not item.startswith("P") or last_log(item)): state = "in progress"   # a P item reuses older files
+    else: state = "not started"
+    if item[0] in "WP" and state not in ("APPROVED", "dropped"): inflight.append(item)
+    since = f"{mins(last):.0f}" if last else "-"
+    print(f"  {item:4} {owner:12} {state:34} {since:>4}  {', '.join(os.path.relpath(p, J) for p in fs) or '(no files listed)'}")
+    built, verified = last_log(item), last_log(f"{item}-verify")
+    if state == "handed off, waiting for verdict":
+        ref = mtime(built) if built else (last or now)
+        if (not verified or mtime(verified) < ref) and mins(ref) >= IDLE_MIN and suite_ready:
+            attention.append(("Verifier", f"{item} was handed off about {mins(ref):.0f} min ago and has no verdict: verify it (rule 20)"))
+    if state == "BLOCKED" and verified and (not last or last < mtime(verified)) and mins(mtime(verified)) >= IDLE_MIN:
+        attention.append((owner, f"{item} is BLOCKED since about {mins(mtime(verified)):.0f} min and its files have not changed since: fix it or send [STUCK] (rules 19, 26)"))
+    acs = re.findall(r"\bAC\d+\b", covers)
+    only_nice = bool(acs) and all(a in nice for a in acs)
+    if state == "not started" and only_nice and item[0] in "WP": nice_waiting.append((item, owner))
+    if state == "not started" and not item.startswith("T") and not only_nice and owner not in nudged \
+            and plan_age is not None and plan_age >= IDLE_MIN + 5:
+        dep_ids = re.findall(r"\b((?:W|P)\d+[a-z]?)\b", deps)
+        if all(d in handed or verdicts.get(d) for d in dep_ids):
+            nudged.add(owner)
+            attention.append((owner, f"{item} has no files yet, {plan_age:.0f} min after the plan: start it (rule 19)"))
+    if state == "in progress" and last and mins(last) >= IDLE_MIN:
+        attention.append((owner, f"{item}: no file change for {mins(last):.0f} min and no hand-off: continue it or send [STUCK] (rule 26)"))
+if rows and not suite_ready and plan_age is not None and plan_age >= IDLE_MIN:
+    attention.append(("Test Author", f"check.sh is still the template {plan_age:.0f} min after the plan: write the suite (rule 18)"))
+
+# ---- integration ----
+musts = re.findall(r"^\|\s*(AC\d+)\s*\|\s*Must\s*\|", spec, re.M)
+appr = set(re.findall(r"^\|\s*(AC\d+)\s*\|\s*APPROVED\s*\|", review, re.M))
+try:
+    git = subprocess.run(["git", "--no-optional-locks", "-C", ROOT, "log", "-1", "--format=%ct %s", "--", f"jobs/{slug}"], capture_output=True, text=True, timeout=10).stdout.strip()
+    dirty = subprocess.run(["git", "--no-optional-locks", "-C", ROOT, "status", "--porcelain", "--", f"jobs/{slug}"], capture_output=True, text=True, timeout=10).stdout.strip()
+except Exception:
+    git, dirty = "", ""
+if git:
+    ct, msg = git.split(" ", 1)
+    print(f"last commit for this job: {mins(int(ct)):.0f} min ago: {msg}")
+else:
+    print("last commit for this job: none yet")
+if musts:
+    print(f"Must criteria APPROVED: {len([a for a in musts if a in appr])}/{len(musts)}")
+all_musts = bool(musts) and all(a in appr for a in musts)
+review_age = mins(mtime(os.path.join(J, "REVIEW.md"))) if os.path.exists(os.path.join(J, "REVIEW.md")) else 0
+late = bool(budget and started) and el >= 0.75 * int(budget[1])
+# [MERGED] leaves a preview.gif next to the deliverable, or a filled-in README.md (rule 21)
+gifs = [p for p in glob.glob(os.path.join(J, "**", "preview.gif"), recursive=True) if "/evidence/" not in p and "/scratch/" not in p]
+readme = os.path.join(J, "README.md")
+readme_filled = os.path.exists(readme) and "(Filled in by Integrator" not in open(readme, encoding="utf-8", errors="replace").read()
+merged_at = max([mtime(p) for p in gifs] + ([mtime(readme)] if readme_filled else []), default=None)
+review_m = mtime(os.path.join(J, "REVIEW.md")) if os.path.exists(os.path.join(J, "REVIEW.md")) else 0
+merged_current = merged_at is not None and merged_at >= review_m   # merged after the latest verdict (a polish round needs a new merge)
+if all_musts and not closed and not frozen and not late and review_age >= 3:
+    for item, owner in nice_waiting:
+        if owner not in nudged:
+            nudged.add(owner)
+            attention.append((owner, f"{item} (Nice) can start now: every Must criterion is APPROVED (rule 19)"))
+if all_musts and not inflight and not closed and not merged_current and review_age >= 5:
+    attention.append(("Integrator", "every W and P item is APPROVED or dropped: integrate and send [MERGED] (rule 21)"))
+if merged_current and not inflight and not closed and mins(merged_at) >= 10:
+    attention.append(("PI Lead", f"Integrator merged about {mins(merged_at):.0f} min ago: close the job with [POLISH] or [DONE] (rule 22)"))
+
+# ---- recent files ----
+print("recently changed files (minutes ago):")
+files = [p for p in glob.glob(os.path.join(J, "**", "*"), recursive=True) if os.path.isfile(p) and "/evidence/" not in p and "/scratch/" not in p]
+for p in sorted(files, key=os.path.getmtime, reverse=True)[:8]:
+    print(f"  {mins(os.path.getmtime(p)):6.0f}  {os.path.relpath(p, J)}")
+
+if closed:
+    print(f"job closed ({closed[0].strip()}): nothing to patrol"); attention = []
+print("NEEDS ATTENTION:" if attention else "NEEDS ATTENTION: nothing")
+for who, what in attention:
+    print(f"  -> {who}: {what}")
+EOF

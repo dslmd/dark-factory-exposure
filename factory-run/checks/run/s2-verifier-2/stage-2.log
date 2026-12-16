@@ -1,0 +1,63 @@
+$ /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/.venv/bin/python -m pytest /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test/stage_2 --base-url http://127.0.0.1:56259 -p harness.plugin --rootdir /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test -q --control-dir /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s2-verifier-2/control --previous-base-url http://127.0.0.1:56344 --implementation-stage 2 --harness-summary /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s2-verifier-2/stage-2.counts.json
+
+..........F.                                                                                                                                                                                     [100%]
+=============================================================================================== FAILURES ===============================================================================================
+_________________________________________________________________________________ test_the_dashboard_shows_the_summary _________________________________________________________________________________
+
+fleet = namespace(body={'teams': [{'team_id': 't1', 'token': 'team-token-t1'}, {'team_id': 't2', 'token': 'team-token-t2'}], '...f9df0>, ops=<harness.http.Api object at 0x1096f9eb0>, team=<built-in method __getitem__ of dict object at 0x1094b1d80>)
+post = <function post.<locals>._post at 0x1096992d0>, dashboard = <function dashboard.<locals>._dashboard at 0x10969b5e0>, tid = <function tid.<locals>.<lambda> at 0x10969a8d0>
+
+    def test_the_dashboard_shows_the_summary(fleet, post, dashboard, tid):
+        release(fleet, post, "wren", "libz", "1.0.0", "1.1.0")
+        assert_status(post(fleet.feed, "/advisories", {
+            "advisory_id": "A1", "ecosystem": "wren", "package": "libz",
+            "ranges": [{"introduced": None, "fixed": "1.1.0"}],
+            "severity": 75, "likelihood": 100, "day": 0}), 201)
+        assert_status(scan(fleet, post, "d1", ("wren", "libz", "1.0.0")), 200)
+>       page = dashboard(fx.OPS)
+               ^^^^^^^^^^^^^^^^^
+
+challenges/exposure/test/stage_2/test_sample.py:124: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+challenges/exposure/test/conftest.py:137: in _dashboard
+    page.fill(tid("dashboard-token"), token)
+.venv/lib/python3.14/site-packages/playwright/sync_api/_generated.py:11332: in fill
+    self._sync(
+.venv/lib/python3.14/site-packages/playwright/_impl/_page.py:930: in fill
+    return await self._main_frame.fill(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/playwright/_impl/_frame.py:637: in fill
+    await self._fill(**locals_to_params(locals()))
+.venv/lib/python3.14/site-packages/playwright/_impl/_frame.py:649: in _fill
+    await self._channel.send("fill", self._timeout, locals_to_params(locals()))
+.venv/lib/python3.14/site-packages/playwright/_impl/_connection.py:76: in send
+    return await self._connection.wrap_api_call(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <playwright._impl._connection.Connection object at 0x109333230>, cb = <function Channel.send.<locals>.<lambda> at 0x10969ba00>, is_internal = False, title = None
+
+    async def wrap_api_call(
+        self, cb: Callable[[], Any], is_internal: bool = False, title: str = None
+    ) -> Any:
+        if self._api_zone.get():
+            return await cb()
+        task = asyncio.current_task(self._loop)
+        parsed_st = _attach_api_call_information(
+            getattr(task, "__pw_stack__", None) or _capture_stack_trace(),
+            is_internal,
+            title,
+        )
+        self._api_zone.set(parsed_st)
+        try:
+            return await cb()
+        except Exception as error:
+>           raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E           playwright._impl._errors.TimeoutError: Page.fill: Timeout 30000ms exceeded.
+E           Call log:
+E             - waiting for locator("[data-testid='dashboard-token']")
+
+.venv/lib/python3.14/site-packages/playwright/_impl/_connection.py:632: TimeoutError
+======================================================================================= short test summary info ========================================================================================
+FAILED challenges/exposure/test/stage_2/test_sample.py::test_the_dashboard_shows_the_summary - playwright._impl._errors.TimeoutError: Page.fill: Timeout 30000ms exceeded.
+1 failed, 11 passed in 32.02s
+

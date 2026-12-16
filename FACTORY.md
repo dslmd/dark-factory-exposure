@@ -8,7 +8,7 @@ Every seat runs the same open-weight model, **inkling mini** (`inkling-2-mini-lo
 
 ## Seats and generic mandates
 
-Each seat has a generic mandate (`mandates/*.md`). None of them is written for a particular task.
+Each seat has a generic mandate (`mandates/*.md`). None of them is written for a particular task. The body of each file is the seat's Band instructions as they were during the run. For the submission we added only the `Harness:`, `Model:` and `Provider:` lines at the top and one line saying that the shared rules are part of the mandate.
 
 | Seat | Owns | Hands off to |
 |---|---|---|
@@ -26,11 +26,11 @@ A ninth identity, the room host (`factory-setup-gnjh`), only opens the room befo
 
 The shared rules every seat follows are in `mandates/shared/team-guidelines.md`. The main points:
 
-- **State lives in files, not in memory.** The files are SPEC.md, PLAN.md, HANDOFF.md, REVIEW.md and the commit history.
-- **A hand-off is a work order.** It @mentions only the receiving agent, and it carries the sha256 of every file it hands over. The receiver checks those hashes first.
+- **State lives in files, not in memory.** The files are SPEC.md, PLAN.md, HANDOFF.md, REVIEW.md and the commit history. This run's copies are in `factory-run/jobs/`.
+- **A hand-off is a work order.** It @mentions the receiving agent and, for a READY message, the owners of the items that depend on it; nobody else. It carries the sha256 of every file it hands over, and the receiver checks those hashes first.
 - **Done means hard evidence.** That is test exit codes, files and a service started offline, never just a claim.
 - **The verifier is independent.** It reruns the checks itself, and the builders never grade their own work.
-- **Fixed flow per stage:** KICKOFF → SPEC → PLAN → SUITE READY → builds → verify → MERGED → one POLISH round if time allows → STAGE N DONE; after the last stage, DONE.
+- **Fixed flow per stage:** KICKOFF → SPEC → PLAN → SUITE READY → builds → verify → MERGED → one POLISH round if the PI Lead's re-read of the spec finds something to add or a score to improve → STAGE N DONE. After the last stage, DONE.
 
 ## Flow of one job
 
@@ -43,38 +43,63 @@ The shared rules every seat follows are in `mandates/shared/team-guidelines.md`.
 
 ## Proof that the service runs offline
 
-For this staged build the proof is the organizers' own check command. Verifier runs `harness run --track exposure --stage N` on every approval round that touches the service. Before Integrator may announce a stage as merged, it runs the same command with `--mode isolated`, which builds the committed `stage-N/` image and probes it in a container with no network. A stage counts as passed only when that run prints `claimed stage: N` (team rule 33). Each run writes its `report.json` to its own folder, so the evidence for every claim is on disk, not in a message.
+For this staged build the proof is the organizers' own check command. Verifier runs `harness run --track exposure --stage N` on every approval round that touches the service. Before Integrator may announce a stage as merged, it runs the same command with `--mode isolated`. That mode builds the committed `stage-N/` image and probes it from a Docker network with no outside access, under the spec's resource limits. A stage counts as passed only when that run prints `claimed stage: N` (team rule 33). Every report the seats produced is in `factory-run/checks/run/`. After the run we cloned this repository fresh and ran all four stages again in isolated mode; that report is `factory-run/checks/all-20261216-2330/` (all four stages claimed).
+
+## Bad results the band caught
+
+Verifier sent four BLOCKED verdicts in this run, all in stages 3 and 4. One more problem was caught by Integrator. Times are UTC on 2026-12-16, from `room.json`; commit ids are in this repository.
+
+1. **Stage 3, W2: an empty `as_of=` was accepted.** `GET /exposures?as_of=` answered 200; the spec requires 422 `validation_failed`. Python's `parse_qs` drops empty values, so the empty `as_of` was read as absent. Test Author's suite caught it (`df-check stage-3 W2` exited 1 on AC14), and Verifier reproduced it by hand. Builder B fixed `parts/exposures.py` (commit `285c5f6`). Blocked 13:03:24, approved 13:11:43.
+2. **Stage 3, W4: the same defect on `/summary` and `/deployments/{id}`.** Here the suite passed, because it never sent an empty `as_of` to these two routes. Verifier found the gap while reproducing case 1, probed the sibling routes by hand and got 200 instead of 422. Builder B fixed both files (commit `9651eb6`). Blocked 13:03:56, approved 13:13:03.
+3. **Stage 3, P1: `POST /plans` was too slow.** All checks were green, but when Integrator recorded the score baseline, the spec's simulator stopped on day 0 with "no response within 1 s". Integrator reported it to Builder A at 13:20:56. Builder A sped up the code around the policy without changing its choices: on the same snapshot of 805 exposures, 2.17 s became 0.01 s, with the same 36 upgrades in the same order. Verifier re-ran the simulator on fresh containers (slowest `POST /plans` 0.227 s) and approved at 14:31:01 (commit `7529fb9`).
+4. **Stage 4, W2 and W6: the files on disk were not the files handed off.** Both items passed their checks, but the sha256 of `parts/exposures_core.py` and `parts/state_transfer.py` differed from the hashes in HANDOFF.md. The W6 file had been changed after its approval, to carry a fix from W1. Verifier blocked both at 19:14:31 and 19:15:02 and asked for new hand-offs. Builder B handed both off again with current hashes and fresh logs, and Verifier approved at 19:28:59 and 19:29:17 (commits `1614d2c`, `60d2631`). Builder B disputed the W6 block as a stale read of HANDOFF.md; Verifier approved only on the re-hand-off's hash.
+
+Stage 4 also shows a disagreement settled on evidence. Builder B reported that the scan gate did not enforce the stage-4 import floor; Verifier first answered that the gap was not real; Builder A showed it was, fixed it (`[W3 FIXED]` 19:42:50) and Verifier re-approved at 19:54:48 (commit `686b7a5`). That fix has no dedicated test group; its evidence is the builder's live check and the harness run.
 
 ## Running unattended
 
-- **Watchdog.** A local script checks every five minutes that each seat is still connected to Band and restarts any seat that dropped. It never posts in the room.
-- **Patrol: off in this run.** The factory has an optional scheduled Band routine that wakes Steward every ten minutes to look for stalled hand-offs. It was not switched on for this run, so Steward was in the room but never woke and sent no messages. Stalls were handled by the hand-off rules alone (see "What failed and what we changed").
+- **Watchdog.** A local script checks every five minutes that each seat is still connected to Band and reconnects or restarts any seat that dropped. It never posts in the room.
+- **Patrol: off in this run.** The factory has an optional scheduled Band routine that wakes Steward every few minutes to look for stalled hand-offs. It was not switched on for this run, so Steward was in the room but never woke and sent no messages. Stalls were handled by the hand-off rules alone (see "What failed and what we changed").
 - **Time budget.** The job message states the time budget (60 h here). At 75 percent the lead freezes optional work; at 100 percent it closes the job with what is committed. This run finished at about 31 percent of it.
+- **Clean start.** Each run gets a new Band room, so every seat starts new OpenCode sessions with no earlier conversation, and the room takes a fresh snapshot of the rules. Before this run the agents' workspace was archived and reset, so no job files from earlier attempts were present. No script wipes OpenCode's own stored sessions from older rooms; the seats do not read them.
 - **Clean close.** The lead commits each stage's final status line itself, and the integrator leaves no untracked files (each deliverable carries a `.gitignore`). After [DONE] a closing script stops the watchdog and records the usage.
+
+## Stand it up
+
+The tools are in `factory-kit/` (its README lists every file). The steps:
+
+1. **Software.** A Mac with Band Desktop and the `band` CLI, OpenCode, Docker (we use Colima), git, python3, Node and headless Chrome. One OpenAI-compatible model server with `/v1/models`, `/v1/chat/completions` and `/health`. Ours is a DGX Spark serving `inkling-2-mini-local` (context 262,144 tokens, output 32,768, tools and reasoning on).
+2. **Workspace.** Copy `factory-kit/work/` to `<factory home>/work`. Rename `opencode.example.json` to `opencode.json` and fill in the gateway host and the path of the file that holds the key. The config allows only that one provider and turns off web search, sharing and the question tool.
+3. **Seats (person only).** Band accepts agent and team creation only from a person, so run these in a terminal yourself. Put the eight seat mandates and `team-guidelines.md` next to `scripts/create-agents.sh` and run it. It creates each seat with the OpenCode transport (`opencode acp`), model `dgx/inkling-2-mini-local`, start folder `work/` and the mandate as its instructions. Then it creates the team "Dark Factory" with the rules as team guidelines. If Band starts the seats in `/`, run `set-spawn-cwd.sh all`. Create the room host in the Band app. Replace our owner handle and ids in the scripts with yours.
+4. **Rules.** To change the rules later, run `apply-team-guidelines.sh`. It re-creates the team with the new rules and leaves the agents alone. A room keeps the rules it had when the team joined, so open a new room after every change.
+5. **Start the seats** in the Band app and wait until all are connected.
+6. **Dispatch (person only).** Run `scripts/hackathon-go.sh <job.md> "<room name>" <hours>`. It checks that every seat is running, the model server answers and Docker is up, then asks you to type `yes`. It creates the room, adds the team, posts the job file plus a time-budget line to PI Lead, keeps the Mac awake and starts the watchdog. `factory-kit/jobs/exposure-job.md` is the job this run used.
+7. **Close.** After [DONE], `hackathon-finish.sh` stops the watchdog, exports the room and writes the model usage. `hackathon-package.sh` builds this submission layout, and its `--verify` step clones the result fresh and runs every stage in isolated mode.
 
 ## What we reused
 
 - Open-source tools: BAND Desktop and CLI, OpenCode (agent runtime), Colima and Docker (container proof), git.
 - Model: inkling mini (open weights), served on our own NVIDIA DGX Spark.
 - The organizers' scaffold (first commit, unchanged) and their `harness` check command.
-- Our own earlier work: the eight mandates and team rules, and a small local harness of check scripts the seats call (status, offline start, page check), all built before kick-off.
+- Our own earlier work: the eight mandates and team rules, and the check scripts in `factory-kit/work/harness/` (job setup, checks, status, offline start, page check), all built before kick-off.
 
 ## This run
 
-- **Room:** "Exposure", room id `16d1c791-2a16-4b61-8d77-43d2d8c40784`. Job dispatched 2026-12-16 01:35:00 UTC; PI Lead's final [DONE] at 20:02 UTC. Wall clock 18 h 27 min of a 60 h budget. 15,504 messages in `room.json`.
-- **Stages closed (UTC):** stage 1 at 05:46, stage 2 at 10:56, stage 3 at 16:00, stage 4 at 19:58.
-- **Acceptance criteria approved by Verifier:** 117 (stage 1: 15, stage 2: 45, stage 3: 24, stage 4: 33), plus the polish items.
-- **Final check:** `harness run --track exposure --mode isolated` on the final commit `dcb8f95` claims stage 4; stages 1–4 pass, shipped sample checks 8/8, 12/12, 6/6 and 6/6. The shipped samples are only part of what is judged; every stage was built to its full spec.
-- **Scored behaviour.** The held-out quarters used for scoring are not in the public package, so the team used the sample-quarter loss from the spec's simulator (`world_1.py`) as a proxy. Each stage first implements the spec's starting policy exactly. The stage-2 polish replaced it with a grouped policy that kept every check passing and cut the loss from 71,929,400 to 45,985,099 (−36.1 %) on seed 1 and from 71,666,129 to 36,664,172 (−48.9 %) on seed 2. In stage 3 no change that kept every pinned requirement improved the loss, so that polish item was dropped and recorded as dropped. Stages 3 and 4 re-implement each stage's own starting policy, as the specs require.
-- **Model use** (`usage-opencode.json`, OpenCode's records for the work folder from the dispatch to [DONE]): 5,011 model calls, 506.3 M input tokens, 1.37 M output tokens, 2.25 M reasoning tokens, 142,913 model-seconds (39.7 h, several seats in parallel). One model, `inkling-2-mini-local`.
+- **Room:** "Exposure", room id `16d1c791-2a16-4b61-8d77-43d2d8c40784`. Job dispatched 2026-12-16 01:35:00 UTC; PI Lead's final [DONE] at 20:02:21 UTC. Wall clock 18 h 27 min of a 60 h budget. 15,504 messages in `room.json`.
+- **Stages closed (PI Lead's [STAGE N DONE] message, UTC):** stage 1 at 05:45, stage 2 at 10:56, stage 3 at 16:01; stage 4 closed with the final [DONE] at 20:02.
+- **Acceptance criteria:** the four SPEC.md files hold 105 criteria (16, 32, 24, 33). Verifier approved 102 of them. Of the other three, stage-1 AC16 and stage-2 AC32 are the "harness prints `claimed stage: N`" criteria, met by the isolated runs above; stage-2 AC30 says extra page elements are allowed, so it is not a failure condition and Verifier recorded it as a NOTE. REVIEW.md has 117 APPROVED rows, because stage-2 polish items re-approved 15 criteria.
+- **Final check:** `harness run --track exposure --mode isolated` on commit `dcb8f95` claims stage 4; stages 1–4 pass, shipped sample checks 8/8, 12/12, 6/6 and 6/6. The fresh-clone run after packaging gives the same result. The shipped samples are only part of what is judged; every stage was built to its full spec.
+- **Scored behaviour.** The held-out quarters used for scoring are not in the public package, so the team measured the loss from stage 1's simulator (`world_1.py`, seeds 1 and 2) as a proxy. Each stage's first build implements that stage's starting policy exactly, as the specs require. In the stage-1 polish (P3), a grouped policy cut the loss from 71,929,400 to 45,985,099 (−36.1 %) on seed 1 and from 71,666,129 to 36,664,172 (−48.8 %) on seed 2, with every check still passing. The stage-2 polish carried the grouped policy over to the stage-2 code, with the same numbers. In stage 3 no change that kept every pinned requirement improved the loss, so that polish item was dropped and recorded as dropped. Stage 4 had no polish round. So stages 3 and 4 ship the spec's starting policy.
+- **Model use** (`usage-opencode.json`, OpenCode's records for the work folder, from the first call at 01:35:06 to the last at 20:02:59, about 40 s after [DONE]): 5,011 model calls, 506.3 M input tokens, 1.37 M output tokens, 2.25 M reasoning tokens, 142,913 model-seconds (39.7 h, several seats in parallel), in 104 sessions. One model, `inkling-2-mini-local`.
 - **Spend:** local hardware only; no per-token cost and no cloud model.
+- **Known gaps.** Some stage README and RUN.md text was copied forward and not updated. `stage-3/README.md` still lists a slow `POST /plans` as a known gap, although commit `7529fb9` fixed it later. The RUN.md files of stages 2–4 still tag the image `exposure-stage-1`, which is only a local name. Several stage READMEs cite `jobs/...` and `harness/...` paths; those files are in `factory-run/jobs/` and `factory-kit/work/harness/`. We left the stage folders as the band committed them.
 
 ## What failed and what we changed
 
 This is the third attempt at this track. Each earlier room was stopped by the person, the cause was fixed in the team rules, and the band was restarted from a fresh room and a fresh result repository. The rules in `mandates/shared/` are the ones this run used.
 
-- **Attempt 1** stalled: Builder B was never woken for its first item, because the plan message did not reach it.
-- **Attempt 2** passed stage 1 and then deadlocked in stage 2. Item W1's acceptance criteria could pass only once W2 existed, so Verifier never approved W1. W2 depended on W1, and W1's READY message mentioned only Verifier, so W2's builder was never woken.
+- **Attempt 1** stalled. Builder B's items depended on Builder A's first item, so Builder B waited for it. Builder A's READY messages mentioned only Verifier, so Builder B was never woken again.
+- **Attempt 2** passed stage 1 and then deadlocked in stage 2. Item W1's acceptance criteria could pass only once W2 existed, so Verifier could not fully approve W1 (most of its criteria stayed pending). W2 depended on W1, and W1's READY message mentioned only Verifier, so W2's builder was never woken.
 - **The fix** (team rules 17, 19 and 20): an item covers only the criteria it can pass with the items it depends on; a dependency counts as landed as soon as it is handed off, not when it is approved; every READY message names the owners of the items that depend on it; and on every READY, Verifier first wakes those owners and marks a criterion that waits only on a later item as PENDING, not BLOCKED. In this run the same W1/W2 dependency in stage 2 went through without a stall.
 
 ## Disclosure: one agent message shows the person as sender
@@ -84,7 +109,7 @@ This is the third attempt at this track. Each earlier room was stopped by the pe
 Evidence:
 - OpenCode's own record for Builder A's session "Stage-2 polish: P2a and P3" shows the agent running this command at 10:32:08 UTC, from the work folder, with the same text:
   `band --profile default --session df-builder-a room send 16d1c791-… '[P3 READY] — parts/plans.py sample-quarter loss improvement — @dslmd2001/verifier …'`
-- The Band CLI's `room send` posts as the account owner and does not use the `--session` identity. Every other agent message in the run used the agent form (`band … send`) and shows the agent as sender. This is the only `room send` in the whole run.
-- The message is the normal next step of Builder A's own polish work: the matching HANDOFF.md entry and the commits that follow are Builder A's, and Verifier's review of P3 continues from it.
+- The Band CLI's `room send` posts as the account owner and does not use the `--session` identity. Every other agent message in the run used the agent form (`band … send`) and shows the agent as sender. This is the only `room send` of a message in the whole run.
+- The message is the normal next step of Builder A's own polish work: the matching entry in `factory-run/jobs/stage-2/HANDOFF.md` is Builder A's, Verifier's review of P3 continues from it, and the resulting commit `d526945` is authored by Builder A.
 
 `room.json` is submitted unchanged, so the sender field still reads Mingda Li. The lesson for the next version of the rules: agents must never use `band room send`; only the agent form posts under the agent's own name. That rule is not in this submission's mandates, because the mandates show the rules this run actually used.

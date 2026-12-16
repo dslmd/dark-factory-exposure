@@ -1,0 +1,12 @@
+quickstart evidence, 2026-12-16T04:05Z (UTC)
+$ cd result/stage-1 && docker build -t exposure-stage-1 .
+Successfully built 8a9c56eae78c
+Successfully tagged exposure-stage-1:latest
+(exit 0)
+$ docker run -d --name exposure-check -p 8080:8080 -e PORT=8080 exposure-stage-1
+6dcf8dbce6e869019c28c81088ef4746038b3d6dc7e78c9b97bed177843d3505 (exit 0)
+$ curl -s -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/health
+{"status": "ok"}
+HTTP 200
+$ docker rm -f exposure-check
+exposure-check (exit 0)

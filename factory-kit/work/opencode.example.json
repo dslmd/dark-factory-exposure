@@ -1,0 +1,77 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "dgx/inkling-2-mini-local",
+  "share": "disabled",
+  "update": "disable",
+  "websearch": false,
+  "providers": {
+    "dgx": {
+      "name": "DGX Spark",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "baseURL": "https://<GATEWAY_HOST>/v1",
+        "apiKey": "{file:<KEY_FILE>}",
+        "timeout": 600000
+      },
+      "models": {
+        "inkling-2-mini-local": {
+          "name": "inkling 2 mini (local) · own model server",
+          "compatibility": {
+            "reasoningField": "reasoning"
+          },
+          "capabilities": {
+            "tools": true,
+            "reasoning": {
+              "supported": true
+            },
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 262144,
+            "output": 32768
+          }
+        }
+      }
+    }
+  },
+  "agents": {
+    "title": {
+      "model": "dgx/inkling-2-mini-local"
+    }
+  },
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "dgx",
+      "effect": "allow"
+    },
+    {
+      "action": "websearch.use",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ],
+  "permissions": [
+    {
+      "action": "websearch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "question",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ]
+}

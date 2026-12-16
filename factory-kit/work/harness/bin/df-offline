@@ -1,0 +1,15 @@
+#!/bin/bash
+# df-offline: run a command with outbound network blocked (localhost still works).
+#   harness/bin/df-offline <command> [args...]
+# This Mac has no Docker; this is the "starts with no outbound network" check. Example:
+#   harness/bin/df-offline bash -c 'python3 -m http.server 8000 --bind 127.0.0.1 & sleep 1; curl -sf http://127.0.0.1:8000/ >/dev/null; r=$?; kill %1; exit $r'
+# Already inside another sandbox (macOS cannot nest them), it runs the command as it is and says so on stderr.
+set -uo pipefail
+[ $# -gt 0 ] || { sed -n '2,5p' "$0" | sed 's/^# //'; exit 2; }
+export DF_OFFLINE=1   # web-check starts Chrome with --no-sandbox here (Chrome cannot nest its own sandbox)
+PROFILE='(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote unix-socket))(allow network-outbound (remote ip "localhost:*"))'
+if ! /usr/bin/sandbox-exec -p "$PROFILE" /usr/bin/true 2>/dev/null; then
+  echo "df-offline: this shell is already inside a sandbox, and macOS cannot nest them: running the command with the network open (not proof that it works offline)" >&2
+  exec "$@"
+fi
+exec /usr/bin/sandbox-exec -p "$PROFILE" "$@"

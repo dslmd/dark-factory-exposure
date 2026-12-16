@@ -1,0 +1,78 @@
+# df-check stage-3  label=suite  only=all  started=20261216T125058Z  cwd=jobs/stage-3
+PASS AC1 health: 200
+PASS AC1 reset: 204; invalid body -> 422
+PASS AC1 auth: 401/403/404
+PASS AC1 tokens: 200 shape, 404
+PASS AC1 releases: 201, 409 re-release, replay
+PASS AC1 advisories: 201, range validation, 409, exploited
+PASS AC1 scans: 200, dup -> 422, unknown_release -> 409
+PASS AC1 exposures: open, ecosystems, fields
+PASS AC1 plans: 201, upgrade, already_planned 409
+PASS AC1 summary: 200, counts
+PASS AC1 Idempotency-Key: replay exact, reuse -> 409
+PASS AC1 stale_time: 409 with the code
+PASS AC1 validation: invalid plain versions, ecosystem
+PASS AC1 export/import: foreign doc -> 422
+PASS AC1 concurrency: 50 requests, all answered
+PASS AC1 restart persistence: state survives a hard kill
+PASS AC1 ecosystem on releases (nested; plain+wren+heron libz distinct)
+PASS AC1 ecosystem on advisories (explicit + default plain)
+PASS AC1 unknown ecosystem -> 422 (release, advisory, scan, yank)
+PASS AC1 package = ecosystem and name (plain advisory blind to wren libz)
+PASS AC1 every package-naming record carries ecosystem
+PASS AC1 example: spec record shapes — release/advisory/deployment/exposure/plan upgrade
+PASS AC1 packages sorted by ecosystem then package (strings)
+PASS AC1 GET /exposures?ecosystem= — filter, 422 on other values
+PASS AC1 unknown (ecosystem, package, version) scan -> 409
+PASS AC1 version texts: per-ecosystem, >64 rejected, ranges in advisory's ecosystem
+PASS AC1 same version, different text: wren build-meta, heron padding, crane revisions
+PASS AC1 records keep versions as written (release, ranges, packages, exposure)
+PASS AC1 number definition: leading zero, 10 digits
+PASS AC1 plain: MAJOR.MINOR.PATCH, component-wise order
+PASS AC1 wren: text + comparison (no-prerelease newer)
+PASS AC1 heron: text + comparison (epoch, suffix order)
+PASS AC1 crane: text + order (epoch, upstream runs)
+PASS AC1 shared slots for wren/heron/crane package+version
+PASS AC1 example: heron 2.0 on d1,d2,d3 one slot; heron 2.1 on d4 second; crane 2.0 third
+PASS AC1 plain upgrades take own slots
+PASS AC1 slots counted not upgrades (slots=0 -> empty plan)
+PASS AC1 POST /yanks: 200, release named as it was released
+PASS AC1 yank: unknown_release -> 409, already_yanked -> 409
+PASS AC1 yank: Idempotency-Key required, replay
+PASS AC1 yanked release excluded from plans; scan may still report
+PASS AC1 POST /freezes: 201, exact body
+PASS AC1 freeze: from >= day, until >= from -> 422
+PASS AC1 freeze: 404 unknown/other team, Idempotency-Key, replay
+PASS AC1 frozen deployment excluded from plans
+PASS AC1 stage-1 document import (normalized to plain)
+PASS AC1 stage-2 document import as-is
+PASS AC1 GET /dashboard: 200, controls, no fleet before open, no external refs
+PASS AC1 starting policy: per-ecosystem, oldest closing, released text
+PASS AC6 shared requires machinery: validate_requires (deps.py)
+PASS AC2 releases carry requires: up to 10, shape rules
+PASS AC3 ranges in the ecosystem's order (wren pre-release order)
+PASS AC4 own package and duplicate rejected; unreleased named package ok
+PASS AC5 release record always shows requires, [] when none
+PASS AC7 top-level: nothing requires the package; libz top-level alone
+PASS AC8 every exposure gains via; plain + wren
+PASS AC9 via sorted, no repeats; empty when no top-level reaches it
+PASS AC13 GET /exposures, /summary, /deployments accept as_of (200)
+FAIL AC14 as_of: non-numeric, negative, out of range -> 422 (checked after limit/after): as_of='' rejected: 200
+PASS AC15 exposures open at the end of the day, version and via as then
+PASS AC16 exploited and overdue as of that day
+PASS AC17 summary: day = as_of; counts and risk from exposures open then
+PASS AC18 every other GET /exposures query parameter applies with as_of
+PASS AC19 deployment as_of: criticality/windows as then, latest scan <= as_of
+PASS AC20 stage-2 document import: ecosystems kept, quarter continues
+PASS AC21 completed responses repeated exactly after import
+PASS AC22 as_of floor = the imported document's highest day
+PASS AC23 starting policy: oldest closing version rule 3 allows (positive)
+PASS AC24 starting policy: fallback set, fewest upgrades, walk again, stop
+PASS AC10 rule 3: carried out together (libz alone forbidden)
+PASS AC11 rule 4: fewer slots only when no set closes the exposure
+PASS AC12 upgrades on one day carried out at the same time
+PASS AC24 walk again after each added upgrade
+MANUAL AC1 stage-1/stage-2 requirements: harness run (Verifier/Integrator)
+MANUAL AC32 stage gate: the request's check command (Verifier/Integrator)
+SOME FAILED
+# exit code: 1

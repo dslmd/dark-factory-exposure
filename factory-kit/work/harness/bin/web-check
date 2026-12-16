@@ -1,0 +1,427 @@
+#!/usr/bin/env node
+// web-check: open a page in headless Chrome and report facts a model can trust instead of guessing:
+// JS errors, network use, whether anything is drawn, whether it moves, plus screenshots to look at.
+// No npm packages: Node's built-in WebSocket talks to Chrome's DevTools protocol.
+'use strict';
+const { spawn, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
+
+const HELP = `usage: harness/bin/web-check <page.html | http://localhost:PORT/...> [options]
+  --out DIR         where report.json and the PNGs go (default: <job>/evidence/web-check-<time>/)
+  --size WxH        viewport size (default 1440x900, a judge's laptop)
+  --at LIST         seconds after load to take screenshots (default 0.4,1.3,2.7,3.1: uneven, so a
+                    looping animation is not caught at the same phase every time)
+  --expect-motion   fail unless the page visibly changes between screenshots (animations)
+  --gif             also write preview.gif covering one loop (the --period, else motion.js's period, else 2 s)
+  --expect-fit      fail if the page scrolls, or the drawing covers under half the window or sits off centre
+                    (for one-screen pictures, animations, games)
+  --allow-network   do not fail on requests to other hosts (default: any is a failure)
+  --period P        loop length in seconds for a requestAnimationFrame loop (found automatically for CSS/SMIL and
+                    for motion.js loop(), which sets window.__loopPeriod); with --expect-motion the loop point is checked
+  --only LIST       exit 1 only for these checks (load,parse,errors,network,blank,motion,fit,elements); the others are still shown
+  --expect SEL      fail unless the CSS selector matches a visible element (repeatable), e.g. '#tower'
+  --expect-moving SEL  fail unless that element (or anything inside it) moves between screenshots (repeatable)
+  --wait S          seconds to wait for the load event (default 15)
+exit 0: loaded, no JS errors, no outside requests, not blank (and moving and looping cleanly, with
+        --expect-motion; filling the window, with --expect-fit)
+always writes sheet.png (the frames in a grid) and motion.png (first frame in grey, every pixel that moved in red)
+exit 1: one of those checks failed (see "failures")    exit 2: could not run`;
+
+// A page built by df-bundle inlines each part as <script>CODE\n//# sourceURL=parts/x.js\n</script>. Errors the browser
+// reports against the page itself (syntax errors) are mapped back to that part file and its own line number.
+let pageLines = null;
+function partAt(url, line) {
+  try {
+    if (!url || !/^file:/i.test(url)) return '';
+    if (!pageLines) pageLines = fs.readFileSync(new URL(url), 'utf8').split('\n');
+    let i = line - 1, start = -1;
+    for (; i >= 0; i--) {
+      if (i < line - 1 && /<\/script>/i.test(pageLines[i])) return '';
+      if (/<script\b[^>]*>/i.test(pageLines[i])) { start = i; break; }
+    }
+    if (start < 0) return '';
+    for (let k = line - 1; k < pageLines.length; k++) {
+      const m = /\/\/# sourceURL=(\S+)/.exec(pageLines[k]);
+      if (m) return `${m[1]} line ${line - start}`;
+      if (/<\/script>/i.test(pageLines[k])) return '';
+    }
+  } catch { /* not a local file we can read: keep the page's own line */ }
+  return '';
+}
+
+function die(msg, code = 2) { console.error(`web-check: ${msg}`); process.exit(code); }
+const argv = process.argv.slice(2);
+if (!argv.length || argv.includes('-h') || argv.includes('--help')) { console.log(HELP); process.exit(argv.length ? 0 : 2); }
+const opt = { period: 0, only: '', size: '1440x900', at: '0.4,1.3,2.7,3.1', wait: 15, expectMotion: false, expectFit: false, gif: false, allowNetwork: false, out: '', expect: [], expectMoving: [] };
+let target = '';
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  const val = () => { if (i + 1 >= argv.length) die(`${a} needs a value`); return argv[++i]; };
+  if (a === '--out') opt.out = val();
+  else if (a === '--size') opt.size = val();
+  else if (a === '--at') opt.at = val();
+  else if (a === '--wait') opt.wait = Number(val());
+  else if (a === '--expect-motion') opt.expectMotion = true;
+  else if (a === '--gif') opt.gif = true;
+  else if (a === '--expect-fit') opt.expectFit = true;
+  else if (a === '--period') opt.period = Number(val());
+  else if (a === '--allow-network') opt.allowNetwork = true;
+  else if (a === '--only') opt.only = val();
+  else if (a === '--expect') opt.expect.push(val());
+  else if (a === '--expect-moving') opt.expectMoving.push(val());
+  else if (a.startsWith('--')) die(`unknown option ${a}\n${HELP}`);
+  else if (!target) target = a;
+  else die(`unexpected argument ${a}`);
+}
+const m = /^(\d+)x(\d+)$/.exec(opt.size); if (!m) die('--size must look like 800x600');
+const W = Number(m[1]), H = Number(m[2]);
+if (!(opt.period >= 0 && opt.period <= 20)) die('--period must be 0-20 seconds');
+const times = opt.at.split(',').map(Number).filter((t) => t >= 0).sort((a, b) => a - b);
+if (!times.length) die('--at needs at least one time');
+
+let url, filePath = '';
+if (/^https?:\/\//.test(target)) url = target;
+else {
+  filePath = path.resolve(target);
+  if (!fs.existsSync(filePath)) die(`no such file: ${target}`, 1);
+  if (fs.statSync(filePath).isDirectory()) die(`${target} is a folder: give the page file, e.g. ${path.join(target, 'index.html')}`, 1);
+  url = pathToFileURL(filePath).href;
+}
+const ROOT = path.resolve(__dirname, '..', '..');
+const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+if (!opt.out) {
+  const jobDir = filePath && /\/jobs\/[^/]+\//.test(filePath) ? filePath.replace(/(\/jobs\/[^/]+)\/.*/, '$1') : process.cwd();
+  opt.out = path.join(jobDir, 'evidence', `web-check-${stamp}`);
+}
+opt.out = path.resolve(opt.out);
+fs.mkdirSync(opt.out, { recursive: true });
+
+const CHROME = [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
+  .find((p) => p && fs.existsSync(p));
+if (!CHROME) die('no Chrome/Chromium/Edge found (set CHROME=/path/to/chrome)');
+
+// ---------- PNG decoding (8-bit RGB/RGBA, as Chrome writes them) for pixel statistics ----------
+function decodePNG(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) return null;
+  let off = 8, w = 0, h = 0, depth = 0, ctype = 0, interlace = 0; const idat = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off), type = buf.toString('ascii', off + 4, off + 8), d = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); depth = d[8]; ctype = d[9]; interlace = d[12]; }
+    else if (type === 'IDAT') idat.push(d);
+    else if (type === 'IEND') break;
+    off += 12 + len;
+  }
+  if (depth !== 8 || interlace !== 0 || (ctype !== 2 && ctype !== 6)) return null;
+  const ch = ctype === 6 ? 4 : 3, stride = w * ch, raw = zlib.inflateSync(Buffer.concat(idat)), out = Buffer.alloc(h * stride);
+  let p = 0;
+  for (let y = 0; y < h; y++) {
+    const f = raw[p++], row = raw.subarray(p, p + stride); p += stride;
+    const cur = out.subarray(y * stride, (y + 1) * stride), prev = y ? out.subarray((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= ch ? cur[x - ch] : 0, b = prev ? prev[x] : 0, c = prev && x >= ch ? prev[x - ch] : 0;
+      let v = row[x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const pp = a + b - c, pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      cur[x] = v & 255;
+    }
+  }
+  return { w, h, ch, data: out };
+}
+const STEP = 3; // sample every 3rd pixel in both directions
+function pixelStats(img) {
+  const counts = new Map(); let n = 0;
+  for (let y = 0; y < img.h; y += STEP) for (let x = 0; x < img.w; x += STEP) {
+    const i = (y * img.w + x) * img.ch, key = ((img.data[i] >> 3) << 10) | ((img.data[i + 1] >> 3) << 5) | (img.data[i + 2] >> 3);
+    counts.set(key, (counts.get(key) || 0) + 1); n++;
+  }
+  let bgKey = 0, bgCount = 0; for (const [k, v] of counts) if (v > bgCount) { bgKey = k; bgCount = v; }
+  return { coverage: 1 - bgCount / n, colors: counts.size, background: [(bgKey >> 10) << 3, ((bgKey >> 5) & 31) << 3, (bgKey & 31) << 3] };
+}
+function changedFraction(a, b) {
+  if (!a || !b || a.w !== b.w || a.h !== b.h) return null;
+  let n = 0, changed = 0;
+  for (let y = 0; y < a.h; y += STEP) for (let x = 0; x < a.w; x += STEP) {
+    const i = (y * a.w + x) * a.ch, j = (y * b.w + x) * b.ch;
+    if (Math.abs(a.data[i] - b.data[j]) + Math.abs(a.data[i + 1] - b.data[j + 1]) + Math.abs(a.data[i + 2] - b.data[j + 2]) > 24) changed++;
+    n++;
+  }
+  return changed / n;
+}
+
+function encodePNG(w, h, rgb) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) rgb.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3);
+  const chunk = (type, data) => { const len = Buffer.alloc(4), crc = Buffer.alloc(4), td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    len.writeUInt32BE(data.length); crc.writeUInt32BE(zlib.crc32(td) >>> 0); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+// motion.png: the first frame washed out to light grey; every pixel that differs in any other frame is painted red.
+// A small vision model cannot spot differences between frames side by side; it can say which parts are red.
+function motionMap(imgs) {
+  const a = imgs[0], n = a.w * a.h, out = Buffer.alloc(n * 3); let moved = 0;
+  for (let p = 0; p < n; p++) {
+    const i = p * a.ch; let d = 0;
+    for (let k = 1; k < imgs.length; k++) { const b = imgs[k], j = p * b.ch;
+      d = Math.max(d, Math.abs(a.data[i] - b.data[j]) + Math.abs(a.data[i + 1] - b.data[j + 1]) + Math.abs(a.data[i + 2] - b.data[j + 2])); }
+    if (d > 48) { out[p * 3] = 230; moved++; }
+    else out[p * 3] = out[p * 3 + 1] = out[p * 3 + 2] = 170 + ((a.data[i] * 0.3 + a.data[i + 1] * 0.59 + a.data[i + 2] * 0.11) / 3 | 0);
+  }
+  return { png: encodePNG(a.w, a.h, out), moved: moved / n };
+}
+
+function blockDiff(a, b, B = 8) { // share of 8x8 blocks whose mean colour changed: ignores sub-pixel edge noise
+  if (!a || !b || a.w !== b.w || a.h !== b.h) return null;
+  let n = 0, c = 0;
+  for (let by = 0; by + B <= a.h; by += B) for (let bx = 0; bx + B <= a.w; bx += B) {
+    let d = 0;
+    for (let k = 0; k < 3; k++) { let sa = 0, sb = 0; for (let y = by; y < by + B; y++) for (let x = bx; x < bx + B; x++) { const i = (y * a.w + x) * a.ch + k; sa += a.data[i]; sb += b.data[i]; } d += Math.abs(sa - sb) / (B * B); }
+    n++; if (d > 40) c++;
+  }
+  return c / n;
+}
+// ---------- Chrome + DevTools protocol ----------
+const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-check-'));
+// --use-mock-keychain: Chrome leaves the login keychain alone. Inside a solo run's sandbox, which hides it, Chrome run
+// without it hangs at exit and exits 2 (tested); outside a sandbox the flag changes nothing a page can see.
+const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
+  '--disable-extensions', '--mute-audio', '--disable-background-networking', '--use-mock-keychain', '--remote-debugging-port=0',
+  `--user-data-dir=${userDir}`, `--window-size=${W},${H}`, ...(process.env.DF_OFFLINE ? ['--no-sandbox'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore'] });
+let finished = false;
+function cleanup() { try { chrome.kill('SIGKILL'); } catch {} try { fs.rmSync(userDir, { recursive: true, force: true }); } catch {} }
+process.on('exit', cleanup);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(2); });
+const watchdog = setTimeout(() => { if (!finished) { console.error('web-check: timed out'); cleanup(); process.exit(2); } }, (opt.wait + Math.max(...times) + 45 + (opt.gif ? 15 : 0)) * 1000);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class CDP {
+  constructor(wsUrl) { this.ws = new WebSocket(wsUrl); this.id = 0; this.pending = new Map(); this.handlers = []; }
+  open() {
+    return new Promise((resolve, reject) => {
+      this.ws.onopen = () => resolve();
+      this.ws.onerror = () => reject(new Error('DevTools websocket error'));
+      this.ws.onmessage = (ev) => {
+        const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString());
+        if (msg.id && this.pending.has(msg.id)) {
+          const { resolve: ok, reject: bad } = this.pending.get(msg.id); this.pending.delete(msg.id);
+          if (msg.error) bad(new Error(msg.error.message)); else ok(msg.result);
+        } else if (msg.method) for (const h of this.handlers) h(msg.method, msg.params || {});
+      };
+    });
+  }
+  send(method, params = {}, ms = 10000) {
+    const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); const e = new Error(`${method} got no answer in ${ms / 1000} s`); e.hung = true; reject(e); }, ms);
+      this.pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+    });
+  }
+  on(h) { this.handlers.push(h); }
+}
+
+(async () => {
+  let port = 0;
+  for (let i = 0; i < 300 && !port; i++) {
+    try { port = Number(fs.readFileSync(path.join(userDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch {}
+    if (!port) await sleep(50);
+  }
+  if (!port) die('Chrome did not start');
+  let pageWs = '';
+  for (let i = 0; i < 100 && !pageWs; i++) {
+    try { const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); const pg = list.find((t) => t.type === 'page'); if (pg) pageWs = pg.webSocketDebuggerUrl; } catch {}
+    if (!pageWs) await sleep(50);
+  }
+  if (!pageWs) die('no page target in Chrome');
+  const cdp = new CDP(pageWs); await cdp.open();
+
+  const errors = [], warnings = [], external = [], failed = [], requests = new Map();
+  let loaded = false, loadMs = null; const t0 = Date.now();
+  const isLocal = (u) => { try { const x = new URL(u); if (['file:', 'data:', 'blob:', 'about:', 'chrome:', 'devtools:'].includes(x.protocol)) return true; return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(x.hostname); } catch { return true; } };
+  cdp.on((method, p) => {
+    if (method === 'Runtime.consoleAPICalled') {
+      const text = (p.args || []).map((a) => a.value !== undefined ? String(a.value) : a.description || '').join(' ').slice(0, 300);
+      if (p.type === 'error' || p.type === 'assert') errors.push(`console.${p.type}: ${text}`); else if (p.type === 'warning') warnings.push(text);
+    } else if (method === 'Runtime.exceptionThrown') {
+      const d = p.exceptionDetails || {}, line = (d.lineNumber || 0) + 1;
+      const where = partAt(d.url, line) || `${d.url ? (/^[a-z]+:/i.test(d.url) ? d.url.replace(/^.*\//, '') : d.url) + ' ' : ''}line ${line}`;
+      errors.push(`uncaught: ${((d.exception && d.exception.description) || d.text || 'exception').split('\n')[0].slice(0, 300)} (${where})`);
+    } else if (method === 'Log.entryAdded') {
+      const e = p.entry || {}; if (e.level === 'error' && !/\/favicon\.ico(\?|$)/.test(e.url || '')) errors.push(`${e.source}: ${(e.text || '').slice(0, 300)}${e.url ? ' ' + e.url : ''}`);
+    } else if (method === 'Network.requestWillBeSent') {
+      requests.set(p.requestId, p.request.url); if (!isLocal(p.request.url)) external.push(p.request.url);
+    } else if (method === 'Network.loadingFailed') {
+      if (!p.canceled && !/\/favicon\.ico(\?|$)/.test(requests.get(p.requestId) || '')) failed.push(`${requests.get(p.requestId) || '?'}: ${p.errorText}${p.blockedReason ? ' (' + p.blockedReason + ')' : ''}`);
+    } else if (method === 'Page.loadEventFired') { loaded = true; loadMs = Date.now() - t0; }
+  });
+  try { await cdp.send('Runtime.enable'); } catch (e) { die(`Chrome's page did not start (${e.message})${process.env.DF_OFFLINE ? '' : '; web-check cannot run inside df-offline without DF_OFFLINE=1'}`); }
+  await cdp.send('Log.enable'); await cdp.send('Network.enable'); await cdp.send('Page.enable');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{let n=0,frozen=null;const r=window.requestAnimationFrame.bind(window),now=performance.now.bind(performance);let ms=0;window.requestAnimationFrame=(cb)=>{n++;return r((ts)=>{const s0=now();try{return cb(frozen===null?ts:frozen)}finally{ms+=now()-s0}})};performance.now=()=>frozen===null?now():frozen;Object.defineProperty(window,'__webCheckRaf',{get:()=>n});Object.defineProperty(window,'__webCheckRafMs',{get:()=>ms});window.__webCheckFreeze=(ms)=>{frozen=ms;for(const a of document.getAnimations()){a.pause();a.currentTime=ms}for(const s of document.querySelectorAll('svg'))if(s.pauseAnimations){s.pauseAnimations();s.setCurrentTime(ms/1000)}return new Promise((res)=>r(()=>r(()=>res(1))))};window.__webCheckLoops=()=>{const out=[];if(window.__loopPeriod)out.push(window.__loopPeriod*1000);for(const a of document.getAnimations()){const t=a.effect&&a.effect.getTiming();if(t&&typeof t.duration==='number'&&t.duration>0)out.push((t.delay||0)+t.duration)}for(const e of document.querySelectorAll('animate,animateTransform,animateMotion')){try{const d=e.getSimpleDuration();if(d>0)out.push((e.getStartTime()+d)*1000)}catch(x){}}return out};})();` });
+  const nav = await cdp.send('Page.navigate', { url });
+  if (nav.errorText) errors.push(`navigation: ${nav.errorText}`);
+  const loadDeadline = Date.now() + opt.wait * 1000; while (!loaded && Date.now() < loadDeadline) await sleep(50);
+  const loadedInTime = loaded;
+  const tLoad = Date.now();
+
+  const shots = []; let hung = '';
+  for (const t of times) {
+    const due = tLoad + t * 1000; if (Date.now() < due) await sleep(due - Date.now());
+    let data;
+    try { ({ data } = await cdp.send('Page.captureScreenshot', { format: 'png' })); } catch (e) { if (!e.hung) throw e; hung = e.message; break; }
+    const took = Date.now();
+    const rafNow = await cdp.send('Runtime.evaluate', { expression: '[window.__webCheckRaf||0, window.__webCheckRafMs||0]', returnByValue: true }, 5000).then((r) => r.result.value, () => null);
+    const raf = rafNow ? rafNow[0] : null, rafMs = rafNow ? rafNow[1] : null;
+    const buf = Buffer.from(data, 'base64'), file = path.join(opt.out, `frame-${t}s.png`); fs.writeFileSync(file, buf);
+    const sels = [...new Set([...opt.expect, ...opt.expectMoving])];
+    const probe = sels.length ? await cdp.send('Runtime.evaluate', { returnByValue: true, expression: `(${(list) => list.map((sel) => {
+      let el = null; try { el = document.querySelector(sel); } catch (e) { return { sel, error: 'bad selector' }; }
+      if (!el) return { sel, found: false };
+      const r = el.getBoundingClientRect(), vis = r.width * r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+      const sig = [el, ...el.querySelectorAll('*')].slice(0, 300).map((n) => { const b = n.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 2) / 2).join(',') + getComputedStyle(n).transform + (n.getAttribute('d') || '').length + (n.getAttribute('points') || '') + (n.getAttribute('transform') || ''); }).join(';');
+      const empty = !el.querySelector('*') && !(el.textContent || '').trim() && r.width * r.height === 0;
+      return { sel, found: true, visible: vis, empty, sig };
+    })})(${JSON.stringify(sels)})` }, 5000).then((r) => r.result.value || [], () => []) : [];
+    shots.push({ t, took: (took - tLoad) / 1000, raf, rafMs, probe, file, buf, img: decodePNG(buf), hash: crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12) });
+  }
+  if (hung) {
+    const report = { result: 'FAIL', failures: [`the page stopped responding (${hung}): its script never gives control back, e.g. an endless loop or very heavy work every frame`], url, loaded, jsErrors: errors, frames: shots.map((s) => ({ seconds: s.t, file: s.file })) };
+    fs.writeFileSync(path.join(opt.out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+    console.log(`web-check: FAIL  ${url}\n  failures: ${report.failures[0]}\n  report: ${path.relative(ROOT, path.join(opt.out, 'report.json'))}`);
+    clearTimeout(watchdog); cleanup(); process.exit(1);
+  }
+  const dom = (await cdp.send('Runtime.evaluate', { returnByValue: true, expression: `(()=>{const q=(s)=>document.querySelectorAll(s).length;const an=document.getAnimations?document.getAnimations():[];const pe=document.querySelector('parsererror');return{parseError:pe?pe.textContent.replace(/\\s+/g,' ').trim().slice(0,200):'',title:document.title,svg:q('svg'),svgElements:q('svg *'),canvas:q('canvas'),smil:q('animate,animateTransform,animateMotion,set'),animations:an.length,runningAnimations:an.filter((a)=>a.playState==='running').length,requestAnimationFrameCalls:window.__webCheckRaf||0,textChars:document.body?document.body.innerText.trim().length:0,loopPeriod:window.__loopPeriod||0,art:(()=>{let b=null;for(const e of document.querySelectorAll('svg,canvas,img,video')){if(e.ownerSVGElement)continue;const r=e.getBoundingClientRect(),w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0)),h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));if(!b||w*h>b.w*b.h)b={x:Math.max(r.left,0),y:Math.max(r.top,0),w,h}}return b})(),pageWidth:document.documentElement.scrollWidth,pageHeight:document.documentElement.scrollHeight}})()` })).result.value || {};
+
+  let gif = null; const gifImgs = [];
+  const gifPeriod = opt.period || dom.loopPeriod || 2;
+  if (opt.gif) {
+    const ff = spawnSync('which', ['ffmpeg']).stdout.toString().trim();
+    if (!ff) warnings.push('--gif skipped: ffmpeg not found');
+    else {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-check-gif-'));
+      const start = Date.now();
+      const nGif = Math.min(60, Math.max(6, Math.round(gifPeriod * 12))), stepMs = (gifPeriod * 1000) / nGif;
+      for (let i = 0; i < nGif; i++) {
+        if (Date.now() - start > gifPeriod * 1000 + 8000) { warnings.push(`preview.gif stopped after ${i} frames: the page draws too slowly`); break; }
+        const due = start + i * stepMs; if (Date.now() < due) await sleep(due - Date.now());
+        const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        const gb = Buffer.from(data, 'base64'); fs.writeFileSync(path.join(dir, `g${String(i).padStart(3, '0')}.png`), gb); gifImgs.push(decodePNG(gb));
+      }
+      gif = path.join(opt.out, 'preview.gif');
+      const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-framerate', String(1000 / stepMs), '-i', path.join(dir, 'g%03d.png'), '-vf',
+        `scale=${Math.min(W, 480)}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`, gif]);
+      if (r.status !== 0) { warnings.push('preview.gif failed: ' + r.stderr.toString().slice(0, 200)); gif = null; }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  let seam = null;
+  if (opt.expectMotion) { // seamless loop: freeze the page clock 1 ms before and after each loop point and compare
+    const ev = (expr) => cdp.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, 5000).then((r) => r.result.value, () => null);
+    const at = async (ms) => { await ev(`window.__webCheckFreeze(${ms})`); const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }); const buf = Buffer.from(data, 'base64'); return { buf, img: decodePNG(buf) }; };
+    let pts = (await ev('window.__webCheckLoops()')) || [];
+    if (opt.period > 0) pts.push(opt.period * 1000);
+    pts = [...new Set(pts.map((x) => Math.round(x)))].filter((x) => x > 0 && x < 60000).slice(0, 6);
+    seam = { points: [], worst: null };
+    for (const b of pts) {
+      const s1 = await at(b - 0.5), s2 = await at(b + 0.5), m1 = await at(b / 2 - 0.5), m2 = await at(b / 2 + 0.5);
+      const pt = { at: b / 1000, jump: blockDiff(s1.img, s2.img), base: blockDiff(m1.img, m2.img), s1, s2 };
+      seam.points.push(pt);
+      if (pt.jump !== null && (!seam.worst || pt.jump - 2 * pt.base > seam.worst.jump - 2 * seam.worst.base)) seam.worst = pt;
+    }
+    if (seam.worst) { fs.writeFileSync(path.join(opt.out, 'seam-before.png'), seam.worst.s1.buf); fs.writeFileSync(path.join(opt.out, 'seam-after.png'), seam.worst.s2.buf); }
+  }
+  let sheet = null;
+  const ffmpeg = spawnSync('which', ['ffmpeg']).stdout.toString().trim();
+  if (seam && seam.worst && ffmpeg) spawnSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', path.join(opt.out, 'seam-before.png'), '-i', path.join(opt.out, 'seam-after.png'), '-filter_complex', `[0:v]scale=${Math.min(W, 480)}:-2,pad=iw+12:ih+12:6:6:color=0x202020[a];[1:v]scale=${Math.min(W, 480)}:-2,pad=iw+12:ih+12:6:6:color=0x202020[b];[a][b]hstack`, path.join(opt.out, 'seam.png')]);
+  if (ffmpeg && shots.length > 1) {
+    sheet = path.join(opt.out, 'sheet.png');
+    const args = ['-y', '-loglevel', 'error']; shots.forEach((s) => args.push('-i', s.file));
+    const scaled = shots.map((_, i) => `[${i}:v]scale=${Math.min(W, 480)}:-2,pad=iw+12:ih+12:6:6:color=0x202020[s${i}]`).join(';');
+    const stack = shots.length === 4 ? 'xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0' : `hstack=inputs=${shots.length}`;
+    args.push('-filter_complex', `${scaled};${shots.map((_, i) => `[s${i}]`).join('')}${stack}`, sheet);
+    if (spawnSync(ffmpeg, args).status !== 0) sheet = null;
+  }
+  finished = true;
+
+  let motion = null; const mimgs = [...shots.map((s) => s.img), ...gifImgs].filter((i) => i && i.w === W && i.h === H);
+  if (mimgs.length > 1) { const mm = motionMap(mimgs); motion = { file: path.join(opt.out, 'motion.png'), moved: mm.moved }; fs.writeFileSync(motion.file, mm.png); }
+  const fit = [], art = dom.art;
+  if (dom.pageWidth > W + 1 || dom.pageHeight > H + 1) fit.push(`the page is ${dom.pageWidth}x${dom.pageHeight} in a ${W}x${H} window: it scrolls, part of it is out of sight`);
+  if ((dom.svg || dom.canvas) && art) {
+    const share = (art.w * art.h) / (W * H), off = Math.max(Math.abs(art.x + art.w / 2 - W / 2) / W, Math.abs(art.y + art.h / 2 - H / 2) / H);
+    if (share < 0.5 || off > 0.1) fit.push(`the drawing covers ${Math.round(share * 100)}% of the window${off > 0.1 ? ', off centre' : ''}`);
+  }
+  if (fit.length) fit.push('size it to the window: html,body{margin:0;height:100%} svg{display:block;width:100vw;height:100vh} with preserveAspectRatio="xMidYMid meet"');
+  const stats = shots.map((s) => (s.img ? pixelStats(s.img) : null));
+  const diffs = []; for (let i = 1; i < shots.length; i++) diffs.push(changedFraction(shots[i - 1].img, shots[i].img));
+  const distinct = new Set(shots.map((s) => s.hash)).size;
+  const last = stats[stats.length - 1];
+  const moving = diffs.some((d) => d !== null && d > 0.001);
+  const rel = (p) => (p ? (p.startsWith(ROOT + path.sep) ? path.relative(ROOT, p) : p) : '-');
+  const lastDiff = diffs.length ? diffs[diffs.length - 1] : null;
+  const movingAtEnd = lastDiff !== null && lastDiff > 0.001;
+  const span = shots.length > 1 ? shots[shots.length - 1].took - shots[0].took : 0;
+  const rafFps = shots.length > 1 && shots[0].raf !== null && shots[shots.length - 1].raf !== null && span > 0 ? (shots[shots.length - 1].raf - shots[0].raf) / span : null;
+  // time the page's own frame callbacks take: a slow page has long callbacks; a busy machine gives a low rate with short ones
+  const rafFrames = rafFps !== null ? shots[shots.length - 1].raf - shots[0].raf : 0;
+  const msPerFrame = rafFrames > 0 && shots[0].rafMs !== null && shots[shots.length - 1].rafMs !== null ? (shots[shots.length - 1].rafMs - shots[0].rafMs) / rafFrames : null;
+  const failures = [], checks = { load: 'PASS', parse: 'PASS', errors: 'PASS', network: 'PASS', blank: 'PASS', motion: opt.expectMotion ? 'PASS' : '-', fit: opt.expectFit ? 'PASS' : '-', elements: (opt.expect.length || opt.expectMoving.length) ? 'PASS' : '-' };
+  const only = opt.only ? opt.only.split(',').map((x) => x.trim()) : null;
+  const fail = (text, name) => { checks[name] = 'FAIL'; if (!only || only.includes(name)) failures.push(text); else ignored.push(text); };
+  const ignored = [];
+  if (!loadedInTime) fail(`page did not finish loading within ${opt.wait} s${loaded ? ` (it loaded after ${loadMs / 1000} s: a script blocks the page while it loads)` : ''}`, 'load');
+  if (dom.parseError) fail(`the file does not parse (XML/SVG error): ${dom.parseError}`, 'parse');
+  if (errors.length) fail(`${errors.length} JavaScript/console error(s)`, 'errors');
+  if (external.length && !opt.allowNetwork) fail(`${external.length} request(s) to other hosts (the page must work offline)`, 'network');
+  if (failed.length) fail(`${failed.length} failed request(s)`, 'network');
+  if (last && last.coverage < 0.002) fail('the page looks blank (almost every pixel is the background colour)', 'blank');
+  if (opt.expectMotion && !moving) fail('no visible change between screenshots (--expect-motion)', 'motion');
+  else if (opt.expectMotion && !movingAtEnd) fail(`the animation stops: nothing changes between the last two frames (${times.slice(-2).join(' s and ')} s). Make it loop: CSS animation-iteration-count: infinite, SMIL repeatCount="indefinite", or request the next animation frame every frame`, 'motion');
+  if (seam && seam.worst && seam.worst.jump > 0.0005 + 2 * seam.worst.base) fail(`the loop jumps at ${seam.worst.at} s: frames 1 ms before and after it differ in ${(seam.worst.jump * 100).toFixed(1)}% of 8x8 blocks (${(seam.worst.base * 100).toFixed(1)}% mid-loop). Make the last pose equal the first (see ${rel(path.join(opt.out, 'seam.png'))})`, 'motion');
+  const lastProbe = (sel) => ((shots[shots.length - 1] || {}).probe || []).find((x) => x.sel === sel) || {};
+  for (const sel of opt.expect) { const x = lastProbe(sel); if (x.error) fail(`${sel}: ${x.error}`, 'elements'); else if (!x.found) fail(`${sel} is not in the page`, 'elements'); else if (!x.visible) fail(`${sel} is in the page but not visible`, 'elements'); }
+  const elementMoves = {};
+  for (const sel of opt.expectMoving) {
+    const sigs = shots.map((sh) => ((sh.probe || []).find((x) => x.sel === sel) || {}).sig);
+    elementMoves[sel] = sigs.every(Boolean) && new Set(sigs).size > 1;
+    if (!sigs.every(Boolean)) fail(`${sel} is not in the page`, 'elements');
+    else if (lastProbe(sel).empty) fail(`${sel} is empty: nothing is drawn inside it (is its part file written, loaded and calling its draw function?)`, 'elements');
+    else if (!elementMoves[sel]) fail(`${sel} does not move between screenshots`, 'elements');
+  }
+  if (opt.expectFit && fit.length > 1) fail(`does not fit the window (--expect-fit): ${fit.slice(0, -1).join('; ')}`, 'fit');
+  const slowRate = opt.expectMotion && rafFps !== null && rafFps > 0 && rafFps < 20;
+  if (slowRate && (msPerFrame === null || msPerFrame > 25)) fail(`requestAnimationFrame runs at only ${rafFps.toFixed(1)} frames/s and each frame's drawing code takes ${msPerFrame === null ? 'unknown' : msPerFrame.toFixed(0)} ms: make the per-frame work lighter`, 'motion');
+  const pct = (x) => (x === null || x === undefined ? 'n/a' : `${(x * 100).toFixed(1)}%`);
+  const report = {
+    result: failures.length ? 'FAIL' : 'PASS', failures, url, viewport: `${W}x${H}`, loaded, loadSeconds: loadMs === null ? null : loadMs / 1000,
+    jsErrors: errors, consoleWarnings: warnings, externalRequests: external, failedRequests: failed, dom,
+    frames: shots.map((s, i) => ({ seconds: s.t, file: s.file, sha: s.hash, coverage: stats[i] ? Number(stats[i].coverage.toFixed(4)) : null, colors: stats[i] ? stats[i].colors : null })),
+    elementMoves, fit, motionMap: motion && motion.file, movedArea: motion && Number(motion.moved.toFixed(4)),
+    changedBetweenFrames: diffs.map((d) => (d === null ? null : Number(d.toFixed(4)))), distinctFrames: distinct, moving, contactSheet: sheet, gif,
+  };
+  fs.writeFileSync(path.join(opt.out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  console.log(`web-check: ${report.result}  ${url}`);
+  console.log(`  loaded: ${loaded ? `yes (${report.loadSeconds}s)` : 'NO'}   viewport ${W}x${H}`);
+  console.log(`  js errors: ${errors.length}   console warnings: ${warnings.length}   outside requests: ${external.length}   failed requests: ${failed.length}`);
+  for (const e of errors.slice(0, 5)) console.log(`    error: ${e}`);
+  for (const e of external.slice(0, 3)) console.log(`    outside request: ${e}`);
+  console.log(`  dom: svg ${dom.svg} (${dom.svgElements} elements), canvas ${dom.canvas}, SMIL ${dom.smil}, CSS/Web animations ${dom.runningAnimations}/${dom.animations} running, requestAnimationFrame calls ${dom.requestAnimationFrameCalls}, text ${dom.textChars} chars`);
+  console.log(`  frames at ${times.join(', ')} s: ${distinct} distinct; pixels changed between frames: ${diffs.map(pct).join(', ') || 'n/a'}; drawn area (non-background) in last frame: ${pct(last && last.coverage)}`);
+  if (opt.expect.length || opt.expectMoving.length) console.log(`  elements: ${[...opt.expect.map((x) => `${x} ${lastProbe(x).found ? (lastProbe(x).visible ? 'visible' : 'HIDDEN') : 'MISSING'}`), ...opt.expectMoving.map((x) => `${x} ${elementMoves[x] ? 'moves' : (lastProbe(x).empty ? 'EMPTY' : 'STILL')}`)].join(', ')}`);
+  console.log(`  look at the page: ${sheet ? rel(sheet) + ` (${shots.length} frames${shots.length === 4 ? ' in a 2x2 grid, left to right then top to bottom' : ' side by side'})` : shots.map((s) => rel(s.file)).join(' ')}${gif ? '   animation: ' + rel(gif) : ''}`);
+  if (motion) console.log(`  what moved: ${rel(motion.file)} (red = moved, grey = still; ${pct(motion.moved)} of the window)`);
+  if (fit.length) console.log(`  fit: ${fit.join('; ')}`);
+  console.log(`  report: ${rel(path.join(opt.out, 'report.json'))}`);
+  console.log(`  checks: ${Object.entries(checks).map(([k, v]) => `${k} ${v}`).join(' | ')}${only ? `   (exit code counts only: ${only.join(',')})` : ''}`);
+  if (slowRate && msPerFrame !== null && msPerFrame <= 25) console.log(`  frame rate: ${rafFps.toFixed(1)} frames/s, but the page's drawing code takes only ${msPerFrame.toFixed(1)} ms per frame: the machine was busy (not counted as a failure)`);
+  if (seam) console.log(`  loop seam: checked at ${seam.points.map((x) => x.at + ' s').join(', ') || 'no loop period found (pass --period P)'}${seam.worst ? `; worst jump ${(seam.worst.jump * 100).toFixed(2)}% of blocks vs ${(seam.worst.base * 100).toFixed(2)}% mid-loop` : ''}`);
+  if (failures.length) console.log(`  failures: ${failures.join('; ')}`);
+  if (ignored.length) console.log(`  not counted (--only): ${ignored.join('; ')}`);
+  clearTimeout(watchdog); cleanup();
+  process.exit(failures.length ? 1 : 0);
+})().catch((e) => { console.error(`web-check: ${e.message}`); cleanup(); process.exit(2); });

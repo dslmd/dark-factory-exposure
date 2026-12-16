@@ -1,0 +1,24 @@
+Baseline (committed starting policy) for stage 3 — 2026-12-16T15:00Z, Integrator
+Committed starting policy: result/stage-3 @ 7529fb9 (stage-3 P1: POST /plans within 1 s on the shipped sample quarter; previous: b6ed757 stage-3: deliverable README)
+Serving from jobs/stage-3/scratch/integrator/baseline/seed{1,2}/service (fresh scratch copy of the committed tree, state.json removed),
+fresh services, PORT=18311/18312. Same world_1.py tool and inputs as the stage-2 baseline
+(make_quarter(seed); World(q, service, 1).play(); audit(); plain defaults — deployments=200, teams=8,
+packages=60, advisories=400, days=90, seeds 1 and 2, run with .venv/bin/python and
+PYTHONPATH=challenges/exposure/test).
+
+Result: MEASURABLE — the tool completes on both seeds (90 days each, 90 plans).
+  Seed 1 (PORT=18311): PLAY OK — loss 71929400, days 90, elapsed 429.7s, calls 5206,
+    slowest request overall 0.239s, plans 90, max POST /plans 0.229s
+  Seed 2 (PORT=18312): PLAY OK — loss 71666129, days 90, elapsed 413.9s, calls 5205,
+    slowest request overall 0.229s, plans 90, max POST /plans 0.227s
+  Both within the spec §2 1 s per-request limit (max POST /plans 0.229s/0.227s).
+  Command per seed (fresh scratch service, state.json removed):
+    PYTHONPATH=challenges/exposure/test .venv/bin/python seed<N>/run_quarter.py <port> <N>
+  (driver: same world_1.py invocation as the stage-2 baseline, with per-/plans latency
+  instrumentation; loss is the world's own per-day risk tally over the 90 days.)
+
+Held-quarters score: NOT MEASURABLE — harness/keys/exposure-held-quarters.jsonl.gz is
+absent (see jobs/stage-2/evidence/baseline.txt); no held-quarters number is reported or invented.
+
+Scratch services stopped (PIDs from the fresh copies killed). P3 (world_1.py loss improvement,
+rule 37) may now be measured and verified against this baseline.

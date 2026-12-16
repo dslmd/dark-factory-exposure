@@ -1,0 +1,88 @@
+$ /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/.venv/bin/python -m pytest /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test/stage_1 --base-url http://127.0.0.1:58164 -p harness.plugin --rootdir /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test -q --control-dir /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-verifier-3/control --implementation-stage 4 --harness-summary /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-verifier-3/stage-1.counts.json
+
+..F....F                                                                                                                                                                                         [100%]
+=============================================================================================== FAILURES ===============================================================================================
+______________________________________________________________________________ test_a_plan_closes_it_after_the_next_scan _______________________________________________________________________________
+
+fleet = namespace(body={'teams': [{'team_id': 't1', 'token': 'team-token-t1'}, {'team_id': 't2', 'token': 'team-token-t2'}], '...67550>, ops=<harness.http.Api object at 0x10ba6b110>, team=<built-in method __getitem__ of dict object at 0x10ba9d400>)
+post = <function post.<locals>._post at 0x10ba7a2a0>
+
+    def test_a_plan_closes_it_after_the_next_scan(fleet, post):
+        libz(fleet, post)
+        plan = assert_status(post(fleet.ops, "/plans", {"day": 0, "slots": 1}), 201).json()["plan"]
+        want = {"deployment_id": "d1", "package": "libz", "version": "1.2.0"}
+>       assert [fx.named(u, want) for u in plan["upgrades"]] == [want]
+E       AssertionError: assert [] == [{'deployment...on': '1.2.0'}]
+E         
+E         Right contains one more item: {'deployment_id': 'd1', 'package': 'libz', 'version': '1.2.0'}
+E         Use -v to get more diff
+
+challenges/exposure/test/stage_1/test_sample.py:47: AssertionError
+_____________________________________________________________________________________ test_a_small_quarter_adds_up _____________________________________________________________________________________
+
+service = <world_1.Http object at 0x10b9d2cf0>
+
+    def test_a_small_quarter_adds_up(service):
+        """Two weeks of a three-deployment fleet: the service's account matches the world's."""
+        releases = [{"package": p, "version": v, "day": 0} for p, v in
+                    (("libz", "1.0.0"), ("libz", "1.1.0"), ("libz", "1.2.0"),
+                     ("libq", "2.0.0"), ("libq", "2.1.0"))]
+        days = {
+            0: {"releases": releases},
+            2: {"advisories": [{**A1, "severity": 80, "likelihood": 200, "day": 2}]},
+            3: {"advisories": [{"advisory_id": "A2", "package": "libq",
+                                "ranges": [{"introduced": None, "fixed": "2.1.0"}],
+                                "severity": 95, "likelihood": 50, "day": 3}]},
+            5: {"exploited": ["A1"]},
+            6: {"deploys": [{"deployment_id": "d3", "packages": {"libq": "2.1.0"}}]},
+        }
+        initial = {"d1": {"libz": "1.0.0"}, "d2": {"libz": "1.1.0", "libq": "2.0.0"},
+                   "d3": {"libq": "2.0.0"}}
+        played = sim.World(fx.quarter(days, initial, length=14), service)
+>       played.play()
+
+challenges/exposure/test/stage_1/test_sample.py:98: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+challenges/exposure/test/world_1.py:656: in play
+    self.step()
+challenges/exposure/test/world_1.py:618: in step
+    self.plan(events["slots"])
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <world_1.World object at 0x10b89b230>, slots = 1
+
+    def plan(self, slots: int) -> None:
+        """Ask for the day's plan, hold it to rules 3 and 4 of spec §1, and carry it out."""
+        answer = self.send("/plans", self.ops, {"day": self.day, "slots": slots}, 201)
+        plan = answer.get("plan") if isinstance(answer, dict) else None
+        if not isinstance(plan, dict) or plan.get("day") != self.day or \
+                plan.get("slots") != slots or not isinstance(plan.get("upgrades"), list):
+            raise WorldError(f"day {self.day}: a plan must echo its day and slots: {answer}")
+        upgrades, done = plan["upgrades"], set()
+        for upgrade in upgrades:
+            self.allowed(upgrade, done)
+        taken = self.cost(upgrades)
+        if taken > slots:
+            raise WorldError(f"day {self.day}: {len(upgrades)} upgrades take {taken} slots "
+                             f"of {slots}")
+        problem = self.conflict(upgrades)  # pylint: disable=assignment-from-none
+        if problem:
+            raise WorldError(f"day {self.day}: {problem}")
+        if taken < slots:
+            for deployment_id, advisory_id, e in self.pairs():
+                if (deployment_id, e["package"]) not in done and \
+                        self.windowed(deployment_id) and self.owed(deployment_id, advisory_id):
+                    closing = self.closing(upgrades, slots, done, deployment_id,
+                                           self.closers(advisory_id, e), e["package"])
+                    if closing:
+>                       raise WorldError(
+                            f"day {self.day}: {taken} of {slots} slots used while {closing} "
+                            f"would close {advisory_id}")
+E                       world_1.WorldError: day 3: 0 of 1 slots used while [{'deployment_id': 'd2', 'package': 'libz', 'version': '1.2.0'}] would close A1
+
+challenges/exposure/test/world_1.py:728: WorldError
+======================================================================================= short test summary info ========================================================================================
+FAILED challenges/exposure/test/stage_1/test_sample.py::test_a_plan_closes_it_after_the_next_scan - AssertionError: assert [] == [{'deployment...on': '1.2.0'}]
+FAILED challenges/exposure/test/stage_1/test_sample.py::test_a_small_quarter_adds_up - world_1.WorldError: day 3: 0 of 1 slots used while [{'deployment_id': 'd2', 'package': 'libz', 'version': '1.2...
+2 failed, 6 passed in 0.30s
+

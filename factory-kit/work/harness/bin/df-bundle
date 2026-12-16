@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// df-bundle: turn a page made of several local files into ONE self-contained HTML file.
+// Lets builders own separate source files (parallel work, disjoint files) while the
+// deliverable stays a single offline file.
+//
+//   harness/bin/df-bundle <slug>                                (jobs/<slug>/src/index.html -> jobs/<slug>/dist/index.html)
+//   harness/bin/df-bundle <src/index.html> <dist/index.html>
+//
+// Inlines every <script src="local.js"></script> and <link rel="stylesheet" href="local.css">.
+// Use classic scripts that share globals (no import/export): they run in document order.
+// A part file that does not exist yet is left out with a note (W1 can list every planned part from
+// the start). exit 0 written, 1 a remote reference or an unusable <script> tag, 2 bad usage.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+
+let [src, out] = process.argv.slice(2);
+if (src && !out && /^[a-z0-9][a-z0-9-]{1,40}$/.test(src)) {
+  const job = path.join(__dirname, '..', '..', 'jobs', src);
+  if (!fs.existsSync(job)) { console.error(`df-bundle: no such job: jobs/${src}`); process.exit(2); }
+  out = path.join(job, 'dist', 'index.html');
+  src = path.join(job, 'src', 'index.html');
+}
+if (!src || !out || src.startsWith('-')) {
+  console.log('usage: harness/bin/df-bundle <slug>   or   harness/bin/df-bundle <src/index.html> <dist/index.html>');
+  process.exit(2);
+}
+if (!fs.existsSync(src)) { console.error(`df-bundle: no such file: ${src}`); process.exit(1); }
+const base = path.dirname(path.resolve(src));
+const problems = [];
+let scripts = 0, styles = 0; const missing = [];
+
+function local(ref) {
+  if (/^([a-z]+:)?\/\//i.test(ref) || /^[a-z]+:/i.test(ref)) { problems.push(`remote reference not allowed: ${ref}`); return null; }
+  const p = path.resolve(base, ref.split(/[?#]/)[0]);
+  if (!fs.existsSync(p)) { missing.push(ref); return false; }
+  return p;
+}
+
+let html = fs.readFileSync(src, 'utf8');
+html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (all, pre, ref, post) => {
+  if (/\b(defer|async)\b|\btype\s*=\s*["']?module/i.test(`${pre} ${post}`)) { problems.push(`<script src="${ref}"> has defer, async or type=module: inlined code would run at a different time. Use a plain <script src> at the end of <body>`); return all; }
+  const p = local(ref); if (p === null) return all;
+  if (p === false) return `<!-- df-bundle: ${ref} not written yet -->`;
+  scripts++;
+  const attrs = `${pre} ${post}`.replace(/\s+/g, ' ').trim();
+  const code = fs.readFileSync(p, 'utf8').replace(/<\/script/gi, '<\\/script');
+  // sourceURL makes browser errors name the part file and its own line numbers
+  return `<script${attrs ? ' ' + attrs : ''}>${code}\n//# sourceURL=${ref}\n</script>`;
+});
+html = html.replace(/<link\b[^>]*\brel\s*=\s*["']stylesheet["'][^>]*>/gi, (tag) => {
+  const m = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag); if (!m) return tag;
+  const p = local(m[1]); if (p === null) return tag;
+  if (p === false) return `<!-- df-bundle: ${m[1]} not written yet -->`;
+  styles++;
+  return `<style>\n/* ${m[1]} */\n${fs.readFileSync(p, 'utf8').replace(/<\/style/gi, '<\\/style')}\n</style>`;
+});
+for (const m of html.matchAll(/<script\b[^>]*\bsrc\s*=[^>]*>/gi)) problems.push(`not inlined: ${m[0]} (write it as <script src="file.js"></script>)`);
+if (problems.length) { for (const p of problems) console.error(`df-bundle: ${p}`); process.exit(1); }
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+const tmp = `${out}.${process.pid}.tmp`; fs.writeFileSync(tmp, html); fs.renameSync(tmp, out);   // atomic: a page being checked never sees half a file
+console.log(`df-bundle: wrote ${path.relative(process.cwd(), path.resolve(out))} (${(Buffer.byteLength(html) / 1024).toFixed(1)} KB) from ${scripts} script(s), ${styles} stylesheet(s)`);
+if (missing.length) console.log(`df-bundle: not written yet, left out: ${missing.join(', ')}`);

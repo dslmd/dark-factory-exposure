@@ -23,8 +23,22 @@ How to read this repository:
 - `room.json`: the full Band session, downloaded unchanged.
 - `usage.json`: the harness's usage report (empty: no seat runs Claude Code or Codex);
   `usage-opencode.json`: the seats' real model use, from OpenCode's own records.
-- Git history (42 commits). The band's Integrator made every commit under `stage-N/`.
-  Item commits are authored by the seat that wrote the item (Builder A 21, Builder B 12);
-  25 of them carry `Reviewed-by: Verifier`. The 9 commits authored "Dark Factory" are
-  Integrator's own (stage copies, READMEs) plus the organizers' scaffold, committed
-  unchanged before the run started.
+- `factory-kit/`: the tools the factory ran on (seat workspace, check scripts, templates,
+  start/watchdog/finish scripts, the job message), with our gateway host and key path
+  replaced by placeholders. FACTORY.md, "Stand it up", says how to use them.
+- `factory-run/`: the band's working files, copied unchanged after the run (nothing in
+  it is used by the services). `jobs/stage-N/` holds each stage's SPEC.md (acceptance
+  criteria), PLAN.md, HANDOFF.md (with sha256 of every handed-over file), REVIEW.md
+  (Verifier's verdicts), Test Author's suite and the check logs; the agents' scratch
+  folders are left out. `checks/run/` holds every harness report the seats ran during the
+  run; `checks/all-20261216-2330/` is the final fresh-clone `--all --mode isolated` run.
+- Git history: 44 commits. 42 were made during the run. The last two (`Submission: …`,
+  by dslmd) only add the files at the root, `factory-kit/` and `factory-run/`; they touch
+  no stage folder. The fresh-clone check in `factory-run/checks/all-20261216-2330/` ran on
+  the first of them, `7ec47eb`, whose stage folders are the same as the final commit's.
+  The band's Integrator ran every commit under `stage-N/`. Item commits are authored by
+  the seat that wrote the item (Builder A 21, Builder B 12), and all 33 carry
+  `Reviewed-by: Verifier`. The 9 commits authored "Dark Factory" are Integrator's own
+  (stage copies and READMEs) plus the organizers' scaffold, committed
+  unchanged before the run started. Committer names vary (Dark Factory, Integrator,
+  integrator); for `d526945` Integrator set the committer to Builder A as well.

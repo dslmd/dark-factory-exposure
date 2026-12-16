@@ -1,0 +1,110 @@
+# df-check stage-4  label=all  only=all  started=20261216T192812Z  cwd=jobs/stage-4
+PASS AC1 health: 200
+PASS AC1 reset: 204; invalid body -> 422
+PASS AC1 auth: 401/403/404
+PASS AC1 tokens: 200 shape, 404
+PASS AC1 releases: 201, 409 re-release, replay
+PASS AC1 advisories: 201, range validation, 409, exploited
+PASS AC1 scans: 200, dup -> 422, unknown_release -> 409
+PASS AC1 exposures: open, ecosystems, fields
+PASS AC1 plans: 201, upgrade, already_planned 409
+PASS AC1 summary: 200, counts
+PASS AC1 Idempotency-Key: replay exact, reuse -> 409
+PASS AC1 stale_time: 409 with the code
+PASS AC1 validation: invalid plain versions, ecosystem
+PASS AC1 export/import: foreign doc -> 422
+PASS AC1 concurrency: 50 requests, all answered
+PASS AC1 restart persistence: state survives a hard kill
+PASS AC1 ecosystem on releases (nested; plain+wren+heron libz distinct)
+PASS AC1 ecosystem on advisories (explicit + default plain)
+PASS AC1 unknown ecosystem -> 422 (release, advisory, scan, yank)
+PASS AC1 package = ecosystem and name (plain advisory blind to wren libz)
+PASS AC1 every package-naming record carries ecosystem
+PASS AC1 example: spec record shapes — release/advisory/deployment/exposure/plan upgrade
+PASS AC1 packages sorted by ecosystem then package (strings)
+PASS AC1 GET /exposures?ecosystem= — filter, 422 on other values
+PASS AC1 unknown (ecosystem, package, version) scan -> 409
+PASS AC1 version texts: per-ecosystem, >64 rejected, ranges in advisory's ecosystem
+PASS AC1 same version, different text: wren build-meta, heron padding, crane revisions
+PASS AC1 records keep versions as written (release, ranges, packages, exposure)
+PASS AC1 number definition: leading zero, 10 digits
+PASS AC1 plain: MAJOR.MINOR.PATCH, component-wise order
+PASS AC1 wren: text + comparison (no-prerelease newer)
+PASS AC1 heron: text + comparison (epoch, suffix order)
+PASS AC1 crane: text + order (epoch, upstream runs)
+PASS AC1 shared slots for wren/heron/crane package+version
+PASS AC1 example: heron 2.0 on d1,d2,d3 one slot; heron 2.1 on d4 second; crane 2.0 third
+PASS AC1 plain upgrades take own slots
+PASS AC1 slots counted not upgrades (slots=0 -> empty plan)
+PASS AC1 POST /yanks: 200, release named as it was released
+PASS AC1 yank: unknown_release -> 409, already_yanked -> 409
+PASS AC1 yank: Idempotency-Key required, replay
+PASS AC1 yanked release excluded from plans; scan may still report
+PASS AC1 POST /freezes: 201, exact body
+PASS AC1 freeze: from >= day, until >= from -> 422
+PASS AC1 freeze: 404 unknown/other team, Idempotency-Key, replay
+PASS AC1 frozen deployment excluded from plans
+PASS AC1 stage-1 document import (normalized to plain)
+PASS AC1 stage-2 document import as-is
+PASS AC1 GET /dashboard: 200, controls, no fleet before open, no external refs
+PASS AC1 starting policy: per-ecosystem, oldest closing, released text
+PASS AC1 shared requires machinery: validate_requires (deps.py)
+PASS AC1 releases carry requires: up to 10, shape rules
+PASS AC1 ranges in the ecosystem's order (wren pre-release order)
+PASS AC1 own package and duplicate rejected; unreleased named package ok
+PASS AC1 release record always shows requires, [] when none
+PASS AC1 top-level: nothing requires the package; libz top-level alone
+PASS AC1 every exposure gains via; plain + wren
+PASS AC1 via sorted, no repeats; empty when no top-level reaches it
+PASS AC1 GET /exposures, /summary, /deployments accept as_of (200)
+PASS AC1 as_of: non-numeric, negative, out of range -> 422 (checked after limit/after)
+PASS AC1 exposures open at the end of the day, version and via as then
+PASS AC1 exploited and overdue as of that day
+PASS AC1 summary: day = as_of; counts and risk from exposures open then
+PASS AC1 every other GET /exposures query parameter applies with as_of
+PASS AC1 deployment as_of: criticality/windows as then, latest scan <= as_of
+PASS AC1 stage-2 document import: ecosystems kept, quarter continues
+PASS AC1 completed responses repeated exactly after import
+PASS AC1 as_of floor = the imported document's highest day
+PASS AC1 starting policy: oldest closing version rule 3 allows (positive)
+PASS AC1 starting policy: fallback set, fewest upgrades, walk again, stop
+PASS AC1 rule 3: carried out together (libz alone forbidden)
+PASS AC1 rule 4: fewer slots only when no set closes the exposure
+PASS AC1 upgrades on one day carried out at the same time
+PASS AC1 spec §Plans example: 3 slots (exact set), libz 2.0.0 rejected, 2 slots -> empty
+PASS AC1 walk again after each added upgrade
+PASS AC2 amendments carry day + ranges or severity; current values; 422 on neither
+PASS AC3 withdrawal carries day only; the advisory exposes nothing from then on
+PASS AC4 amendments and withdrawals require Idempotency-Key; replay; different body -> 409
+PASS AC5 amend/withdraw/flag of a withdrawn advisory -> 409 withdrawn
+PASS AC6 record carries current ranges/severity and the amended/withdrawn days
+PASS AC7 exploited flag may carry since; exploited_day = since
+PASS AC8 invalid since -> 422 validation_failed
+PASS AC9 since earlier than published_day -> 409 before_publication
+PASS AC10 exploited_day = since; without since, the flag's day
+PASS AC11 requests ordered by day; same day by acceptance order
+PASS AC12 a deployment runs at a moment what its last scan up to that moment reported
+PASS AC13 advisory at a moment: last amendment's ranges/severity; nothing before publication or after withdrawal
+PASS AC14 exposure runs from the first moment rule 2 holds; opened_day = that moment's day
+PASS AC15 fix_by = opened_day + delta(severity on the day read)
+PASS AC16 an open exposure holds now; the past read shows each day as known now
+PASS AC17 scan may be up to 14 days lower; otherwise 409 stale_time; other requests keep 3's rule
+PASS AC18 a lower-day scan changes what the deployment runs only until the later scan
+PASS AC19 last_scan_day = the highest day among the deployment's scans
+PASS AC20 known + as_of accepted; known = a day from as_of up to the highest accepted day; known without as_of -> 422
+PASS AC21 known: the day as the service knew it at the end of known (prefix)
+PASS AC22 POST /acceptances: team (own) or ops; 201 {from, until}
+PASS AC23 until is a day, at least day; else 422
+PASS AC24 unknown deployment or another team's to a team -> 404 not_found
+PASS AC25 no open exposure (including an unknown advisory) -> 409 not_exposed
+PASS AC26 acceptance idempotent (12): exact replay; different body -> 409
+PASS AC27 accepted on a day: from <= day <= until (accepted_until on the exposure)
+PASS AC28 every exposure record carries accepted_until
+PASS AC29 accepted day: not overdue; weight 0
+PASS AC30 rule 4 does not count an exposure accepted on the plan's day
+PASS AC31 a plan changes nothing but the plan itself
+PASS AC33 the starting policy with accepted exposures left off the list
+MANUAL AC1 stage-1/2/3 requirements: harness run (Verifier/Integrator)
+MANUAL AC32 stage gate: the request's check command (Verifier/Integrator)
+ALL PASS
+# exit code: 0

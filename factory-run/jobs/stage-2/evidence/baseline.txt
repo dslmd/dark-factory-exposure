@@ -1,0 +1,45 @@
+Baseline score/loss for stage 2 (before the stage-2 [POLISH]) — 2026-12-16T08:50Z, Integrator
+Committed starting policy: result/stage-2 (revision db019b2, 2026-12-16; 311c852 adds README only)
+
+(a) Held-quarters score (held.score with the harness venv)
+  docker build -t exposure-stage-2 /Users/yuweisun/dark-factory/hack/band-work/result/stage-2
+    -> exit 0 (Successfully tagged exposure-stage-2:latest)
+  docker run -d --name exposure-check -p 8080:8080 -e PORT=8080 exposure-stage-2
+    -> 3cd5f96c6d99e00ffb0adab42d29a83afc07a107bdc819b64f60ea9fe8001143 (exit 0)
+    -> GET /health -> 200 {"status": "ok"}
+  cd /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test && \
+    /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/.venv/bin/python -c \
+    "import held; print(held.score('http://127.0.0.1:8080', 2))"
+    -> fails with FileNotFoundError: [Errno 2] No such file or directory:
+       '/Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/harness/keys/exposure-held-quarters.jsonl.gz'
+       (the harness/keys/ folder does not exist; there is no held-quarters key in the
+        harness checkout)
+  Result: NOT MEASURABLE — no score is reported; none is invented.
+  What it would need: harness/keys/exposure-held-quarters.jsonl.gz (the graded key,
+  carrying every stage-2 held quarter with each quarter's start_loss, or another
+  held-quarters key). With that key present, held.score(base_url, 2) replays each
+  quarter, reports each quarter's loss and score (quarter_score: 100 * (start_loss -
+  loss) / start_loss, capped), and an exposure_score = mean of the quarters' scores.
+  Until the key exists the polish's P3 ("one change that improves the number") cannot
+  be measured either.
+  Service stopped after the attempt: docker rm -f exposure-check (exit 0)
+
+(b) world_1.py sample quarter on the stage-2 service (the local tool)
+  Same shape as the graded quarters (make_quarter + World(q, service, 1).play();
+  fresh scratch copy per run with state.json removed; per PI Lead: deployments=200,
+  teams=8, packages=60, advisories=400, days=90, seeds 1 and 2, as .venv/bin/python
+  with PYTHONPATH=challenges/exposure/test; audit() clean — no WorldError):
+
+  seed 1 — fresh scratch copy jobs/stage-2/scratch/integrator/baseline/seed1/
+    service (copies of app.py/versions.py/parts; state.json removed), PORT=18161:
+    loss 71,929,400 — days 90; elapsed 367.3s; 5206 calls; slowest 0.242s — audit passed
+  seed 2 — fresh scratch copy jobs/stage-2/scratch/integrator/baseline/seed2/
+    service (state.json removed), PORT=18162:
+    loss 71,666,129 — days 90; elapsed 357.1s; 5205 calls; slowest 0.241s — audit passed
+
+  Scratch services (python3 app.py on 18161/18162) stopped; harness/keys/ still absent.
+  These two numbers are the starting policy's loss on the local sample quarters —
+  the numbers the polish must beat. Same tool and inputs as the stage-1 baseline
+  (seed 1 71,929,400 / seed 2 71,666,129); stage-2's starting policy matches stage-1's
+  on the plain-only world (it reworks the ecosystem machinery, not the plain-world
+  policy).

@@ -1,0 +1,105 @@
+$ /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/.venv/bin/python -m pytest /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test/stage_3 --base-url http://127.0.0.1:55107 -p harness.plugin --rootdir /Users/yuweisun/dark-factory/hack/starfield-buildathon-2026/challenges/exposure/test -q --control-dir /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-verifier-2/control --previous-base-url http://127.0.0.1:55266 --implementation-stage 4 --harness-summary /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-verifier-2/stage-3.counts.json
+
+..F..F                                                                                                                                                                                           [100%]
+=============================================================================================== FAILURES ===============================================================================================
+____________________________________________________________________________ test_an_upgrade_keeps_what_requires_it_working ____________________________________________________________________________
+
+fleet = namespace(body={'teams': [{'team_id': 't1', 'token': 'team-token-t1'}, {'team_id': 't2', 'token': 'team-token-t2'}], '...c6eb0>, ops=<harness.http.Api object at 0x10b8335f0>, team=<built-in method __getitem__ of dict object at 0x10b904540>)
+act = namespace(release=<function act.<locals>.<lambda> at 0x10b910930>, advise=<function act.<locals>.advise at 0x10b9107d0...10b910880>, flag=<function act.<locals>.<lambda> at 0x10b9109e0>, plan=<function act.<locals>.<lambda> at 0x10b910a90>)
+post = <function post.<locals>._post at 0x10b910670>
+
+    def test_an_upgrade_keeps_what_requires_it_working(fleet, act, post):
+        """libz 2.0.0 is outside the range api requires, so the one valid plan moves libz to
+        1.1.0."""
+        for version in ("1.0.0", "1.1.0", "2.0.0"):
+            assert_status(release(fleet, post, "libz", version), 201)
+        assert_status(release(fleet, post, "api", "1.0.0", ("libz", "1.0.0", "2.0.0")), 201)
+        assert_status(advise(fleet, post, "1.1.0"), 201)
+        assert_status(scan(fleet, post, "d3", 0, api="1.0.0", libz="1.0.0"), 200)
+        plan = assert_status(act.plan(0, 1), 201).json()["plan"]
+        want = [{"deployment_id": "d3", "ecosystem": "wren", "package": "libz"}]
+>       assert fx.named(plan["upgrades"], want) == want
+E       AssertionError: assert [] == [{'deployment...age': 'libz'}]
+E         
+E         Right contains one more item: {'deployment_id': 'd3', 'ecosystem': 'wren', 'package': 'libz'}
+E         Use -v to get more diff
+
+challenges/exposure/test/stage_3/test_sample.py:66: AssertionError
+____________________________________________________________________________ test_a_small_quarter_with_requirements_adds_up ____________________________________________________________________________
+
+service = <world_1.Http object at 0x10b7db4d0>
+
+    def test_a_small_quarter_with_requirements_adds_up(service):
+        """Two weeks: a fix outside what api accepts until api's next release."""
+        releases = [{"ecosystem": "wren", "package": p, "version": v, "day": 0,
+                     "requires": [{"package": "libz", "range": {"introduced": i, "fixed": f}}]
+                     if i else []} for p, v, i, f in (
+            ("libz", "1.0.0", None, None), ("libz", "1.1.0", None, None),
+            ("api", "1.0.0", "1.0.0", "1.2.0"), ("cli", "3.0.0", "1.0.0", None))]
+        days = {
+            0: {"releases": releases},
+            1: {"advisories": [{"advisory_id": "A1", "ecosystem": "wren", "package": "libz",
+                                "ranges": [{"introduced": None, "fixed": "1.2.0"}],
+                                "severity": 90, "likelihood": 300, "day": 1}]},
+            3: {"releases": [
+                {"ecosystem": "wren", "package": "libz", "version": "1.2.0", "day": 3,
+                 "requires": []},
+                {"ecosystem": "wren", "package": "api", "version": "1.1.0", "day": 3,
+                 "requires": [{"package": "libz", "range": {"introduced": "1.2.0",
+                                                             "fixed": None}}]}]},
+            6: {"exploited": ["A1"]},
+        }
+        initial = {"d1": {"wren/api": "1.0.0", "wren/libz": "1.0.0"},
+                   "d2": {"wren/cli": "3.0.0", "wren/libz": "1.1.0"},
+                   "d3": {"wren/api": "1.0.0", "wren/cli": "3.0.0", "wren/libz": "1.0.0+b1"}}
+        played = sim.World(fx.quarter(days, initial, length=14, slots=2), service, stage=3)
+>       played.play()
+
+challenges/exposure/test/stage_3/test_sample.py:117: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+challenges/exposure/test/world_1.py:656: in play
+    self.step()
+challenges/exposure/test/world_3.py:326: in step
+    more = super().step()
+           ^^^^^^^^^^^^^^
+challenges/exposure/test/world_1.py:618: in step
+    self.plan(events["slots"])
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <world_3.World object at 0x10b6d7b60>, slots = 2
+
+    def plan(self, slots: int) -> None:
+        """Ask for the day's plan, hold it to rules 3 and 4 of spec §1, and carry it out."""
+        answer = self.send("/plans", self.ops, {"day": self.day, "slots": slots}, 201)
+        plan = answer.get("plan") if isinstance(answer, dict) else None
+        if not isinstance(plan, dict) or plan.get("day") != self.day or \
+                plan.get("slots") != slots or not isinstance(plan.get("upgrades"), list):
+            raise WorldError(f"day {self.day}: a plan must echo its day and slots: {answer}")
+        upgrades, done = plan["upgrades"], set()
+        for upgrade in upgrades:
+            self.allowed(upgrade, done)
+        taken = self.cost(upgrades)
+        if taken > slots:
+            raise WorldError(f"day {self.day}: {len(upgrades)} upgrades take {taken} slots "
+                             f"of {slots}")
+        problem = self.conflict(upgrades)  # pylint: disable=assignment-from-none
+        if problem:
+            raise WorldError(f"day {self.day}: {problem}")
+        if taken < slots:
+            for deployment_id, advisory_id, e in self.pairs():
+                if (deployment_id, e["package"]) not in done and \
+                        self.windowed(deployment_id) and self.owed(deployment_id, advisory_id):
+                    closing = self.closing(upgrades, slots, done, deployment_id,
+                                           self.closers(advisory_id, e), e["package"])
+                    if closing:
+>                       raise WorldError(
+                            f"day {self.day}: {taken} of {slots} slots used while {closing} "
+                            f"would close {advisory_id}")
+E                       world_1.WorldError: day 3: 0 of 2 slots used while [{'deployment_id': 'd2', 'ecosystem': 'wren', 'package': 'libz', 'version': '1.2.0'}] would close A1
+
+challenges/exposure/test/world_1.py:728: WorldError
+======================================================================================= short test summary info ========================================================================================
+FAILED challenges/exposure/test/stage_3/test_sample.py::test_an_upgrade_keeps_what_requires_it_working - AssertionError: assert [] == [{'deployment...age': 'libz'}]
+FAILED challenges/exposure/test/stage_3/test_sample.py::test_a_small_quarter_with_requirements_adds_up - world_1.WorldError: day 3: 0 of 2 slots used while [{'deployment_id': 'd2', 'ecosystem': 'wr...
+2 failed, 4 passed in 0.29s
+
