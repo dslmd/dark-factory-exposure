@@ -1,5 +1,5 @@
-"""POST /plans — W5 (builder-a), §10 + §14 starting policy, stage-2 §Plans / §Yanked
-releases / §Freezes / §A starting policy.
+"""POST /plans — W5 (builder-a), §10 + §14 policy, stage-2 §Plans / §Yanked releases /
+§Freezes / §A starting policy.
 
 Ops asks for a patch plan for a day with maintenance time. The plan follows rules 3 and 4
 of §1, counting slots:
@@ -11,6 +11,15 @@ of §1, counting slots:
 - only released versions newer than the one the deployment runs, outside every range of
   the exposure's advisory, that are not yanked;
 - the version the plan writes is the release as it was released (the released text).
+
+Open exposures are grouped by (deployment, ecosystem, package), since one upgrade covers
+all the exposures of a deployment for a package. The group takes the released version
+that closes the most weight of its open exposures (ties go to the oldest such version);
+groups are taken in saved-weight order (ties: lower deployment_id, then lower ecosystem,
+then lower package). A group whose version would take the plan past `slots` slots is
+passed over, and the walk goes on to the end of the list — so the plan is never fuller
+than `slots` slots, and only takes fewer when nothing allowed by 3 would close an open
+exposure.
 
 §12 idempotency. One plan per day (409 already_planned).
 """
@@ -177,33 +186,38 @@ def _outside_every_range(v, ranges):
     return True
 
 
-def _candidates(state, exp, rngs, current_key, yanked_keys):
-    """The released versions (as text, ascending) that close the exposure:
-    released, newer than the deployment's current version, not yanked, and outside
-    every range of the advisory."""
-    eco = exp["ecosystem"]
-    pkg = exp["package"]
-    out = []
+def _best_target(state, day, group, current_key, yanked_keys):
+    """The released version (as text) that closes the most weight of the exposures in
+    `group`; ties go to the oldest such version. Returns (saved, text, key); (0, None,
+    None) when no released version closes any of them."""
+    eco, pkg = group["eco"], group["pkg"]
+    best_saved, best_text, best_key = 0, None, None
     for text, _day in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
         v = parse_version(text, eco)
         if v is None or v <= current_key:
             continue
         if (eco, pkg, v) in yanked_keys:
             continue
-        if not _outside_every_range(v, rngs):
+        saved = 0
+        for exp, rngs in group["exposures"]:
+            if _outside_every_range(v, rngs):
+                saved += _weight(state, exp, day)
+        if saved <= 0:
             continue
-        out.append((v, text))
-    out.sort(key=lambda c: c[0])
-    return out
+        if saved > best_saved or (saved == best_saved and (best_key is None or v < best_key)):
+            best_saved, best_text, best_key = saved, text, v
+    return best_saved, best_text, best_key
 
 
 def _plan(state, day, slots):
-    """The W5 starting policy. Returns the upgrade list (in walk order)."""
+    """The W5 policy. Returns the upgrade list (in walk order)."""
     yanked_keys = _yanked_keys(state, day)
 
-    # ---- list each open exposure on a deployment whose windows include the plan's day
+    # ---- group each open exposure on a deployment whose windows include the plan's day
     # and which some released version newer than the one the deployment runs would close.
-    items = []  # (weight, exp, current_text, rngs)
+    # One upgrade covers all the exposures of a deployment for a package, so the group
+    # — not the exposure — is the unit of planning.
+    groups = {}  # (deployment_id, ecosystem, package) -> {"exposures": [...], current_key, eco, pkg, dep_id}
     for exp in state.get("exposures", []):
         if exp.get("closed_day") is not None:
             continue
@@ -229,46 +243,45 @@ def _plan(state, day, slots):
         current_key = parse_version(current_text, eco)
         if current_key is None:
             continue
-        if not _candidates(state, exp, rngs, current_key, yanked_keys):
-            continue  # no released version would close this exposure
-        items.append((_weight(state, exp, day), exp, current_text, rngs))
+        key = (dep["deployment_id"], eco, pkg)
+        group = groups.get(key)
+        if group is None:
+            group = {"exposures": [], "eco": eco, "pkg": pkg, "dep_id": dep["deployment_id"],
+                     "current_key": current_key}
+            groups[key] = group
+        group["exposures"].append((exp, rngs))
 
-    items.sort(key=lambda x: (-x[0], x[1]["deployment_id"], x[1]["advisory_id"]))
+    # ---- rank each group by the weight its upgrade would close, and take them in order:
+    # a group's version is the released text that closes the most weight (ties to the
+    # oldest such version). A group whose version would take the plan past `slots` slots
+    # is passed over, and the walk goes on to the end of the list.
+    ranked = []
+    for group in groups.values():
+        saved, text, _v = _best_target(state, day, group, group["current_key"], yanked_keys)
+        if saved <= 0:
+            continue
+        ranked.append((saved, group["dep_id"], group["eco"], group["pkg"], text))
+    ranked.sort(key=lambda x: (-x[0], x[1], x[2], x[3]))
 
-    # ---- take them in order: if the plan has no upgrade yet for that deployment and
-    # package, add one to the oldest closing, non-yanked version that leaves the plan's
-    # upgrades taking at most `slots` slots; an exposure no such version closes is
-    # passed over, and the walk goes on to the end of the list.
     upgrades = []
     slot_keys = set()  # (ecosystem, package, version_key) already taken
     slots_used = 0
-    for weight, exp, current_text, rngs in items:
-        eco, pkg = exp["ecosystem"], exp["package"]
-        if any(u["deployment_id"] == exp["deployment_id"] and u["ecosystem"] == eco and u["package"] == pkg
-               for u in upgrades):
-            continue  # at most one upgrade per deployment and package
-        current_key = parse_version(current_text, eco)
-        chosen = None
-        for v, text in _candidates(state, exp, rngs, current_key, yanked_keys):
-            if eco == "plain":
-                cost = 1
-            else:
-                cost = 0 if (eco, pkg, v) in slot_keys else 1
-            if slots_used + cost > slots:
-                continue  # this version does not leave the plan within slots; next-oldest
-            chosen = (text, v, cost)
-            break
-        if chosen is None:
-            continue  # no such version; passed over, walk goes on
-        text, chosen_key, cost = chosen
+    for saved, dep_id, eco, pkg, text in ranked:
+        v = parse_version(text, eco)
+        if eco == "plain":
+            cost = 1
+        else:
+            cost = 0 if (eco, pkg, v) in slot_keys else 1
+        if slots_used + cost > slots:
+            continue  # this version does not leave the plan within slots; next group
         upgrades.append({
-            "deployment_id": exp["deployment_id"],
+            "deployment_id": dep_id,
             "ecosystem": eco,
             "package": pkg,
             "version": text,
         })
         slots_used += cost
         if eco != "plain":
-            slot_keys.add((eco, pkg, chosen_key))
+            slot_keys.add((eco, pkg, v))
 
     return upgrades
