@@ -1,23 +1,51 @@
-# Exposure stage 2
+# Exposure stage 3
 
-The stage-2 backend for Exposure: which software a fleet's deployments run (across four ecosystems — `plain`, `wren`, `heron` and `crane`), which published advisories they are exposed to, and which upgrades to make each day with the maintenance time available. Stage-1 requirements continue to apply unchanged (health, reset, tokens, releases/advisories, scans/exposures/summary, idempotency, stale-time refusal, concurrency and restart persistence); stage-2 adds the ecosystem-aware version machinery, yanks, freezes, shared-slot plans, stage-1/stage-2 state transfer and a self-contained dashboard.
+Stage-3 backend for Exposure: releases can carry `requires` (up to 10 requirements naming
+another package of the same ecosystem, with a version range); exposures gain `via` (the
+top-level packages from which the exposure's package can be reached) and `GET /exposures`,
+`GET /summary` and `GET /deployments/{id}` accept `as_of` (the fleet as it stood at the end
+of that day); plans follow stage-3's rules 3 and 4 (rule 3 gains its third sentence; rule 4
+is replaced); and `POST /_test/import` also accepts a stage-2 document (releases require
+nothing, ecosystems kept, the quarter continues from the export, `as_of_floor` travels with it).
+Stage-1 and stage-2 requirements continue to apply unchanged.
 
 ## Open or run it
 
 ```sh
-cd result/stage-2
-docker build -t exposure-stage-2 .
-docker run -d -p 8080:8080 -e PORT=8080 exposure-stage-2
+cd result/stage-3
+docker build -t exposure-stage-3 .
+docker run -d -p 8080:8080 -e PORT=8080 exposure-stage-3
 ```
 
-`GET /health` → `200 {"status": "ok"}`. The service listens on `PORT` (default 8080), stores state atomically in `state.json` next to `app.py`, and needs no outbound network at run time (stdlib only, dependencies vendored in the image).
+`GET /health` → 200 `{"status": "ok"}`. The service listens on `PORT` (default 8080),
+stores state atomically in `state.json` next to `app.py`, and needs no outbound network at
+run time (stdlib only, dependencies vendored in the image).
 
 ## What you will see
 
-The service answers the fleet's questions, per ecosystem: `GET /health` → `{"status": "ok"}`; `POST /releases` with `{"ecosystem": "wren", "package": "libz", "version": "1.4.0", "day": 0}` (or plain) → `201 {"release": {...}}` and a second release of the same version written differently → `409 already_released`; `POST /yanks` naming a released version → `200 {"yank": {...}}` (an unknown version → `409 unknown_release`); `POST /freezes` → `201 {"freeze": {...}}`; `GET /exposures?ecosystem=wren` → the exposures in that ecosystem (`ecosystem` values other than the four → `422`); `POST /plans` (ops) → `201 {"plan": {"day", "slots", "upgrades": [...]}}` with shared slots for non-plain package+version; `GET /dashboard` → 200, a self-contained page with `data-testid="dashboard-token"`/`dashboard-open`/`dashboard-refresh`/`exposures-ecosystem` and no fleet content before Open.
+- `POST /releases` with `{"ecosystem": "wren", "package": "app", "version": "2.1.0", "day": 3,
+  "requires": [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]}`
+  → `201 {"release": {..., "requires": [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]}}`
+  (a release without `requires` → record shows `"requires": []`).
+- `GET /exposures?as_of=3` → the exposures open at the end of day 3, each with the `via`
+  computed from the latest scan ≤ 3 and the advisory's exploited/overdue as of day 3.
+- `GET /summary?as_of=3` → `{"day": 3, ...}` with counts and `risk` worked out from the
+  exposures open at the end of day 3.
 
 ## How it was checked
 
-- `harness/bin/df-check stage-2 integrate` → exit 0 (evidence: `jobs/stage-2/evidence/final/integrate.log`) — every AC group passes.
-- Request's check command, isolated (offline container): `cd hack/starfield-buildathon-2026 && .venv/bin/python -m harness run --track exposure --repo /Users/yuweisun/dark-factory/hack/band-work/result --stage 2 --mode isolated --out /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s2-integrator-2` → stage 1: pass; stage 2: pass (highest contiguous: 2); `claimed stage: 2 on the shipped checks` (evidence: `jobs/stage-2/evidence/final/report.json`, `stage-1.log`, `stage-2.log`).
-- Known gaps: none. Stage 3 (not built) is expected to fail.
+- `harness/bin/df-check stage-3 integrate` → exit 0 (all groups PASS; manual AC1/AC32: harness run, below)
+  at 2026-12-16T13:14Z — evidence: `jobs/stage-3/evidence/20261216T131435Z-integrate.log`.
+- Request's check command, isolated (offline container): `cd hack/starfield-buildathon-2026 && .venv/bin/python -m harness run --track exposure --repo /Users/yuweisun/dark-factory/hack/band-work/result --stage 3 --mode isolated --out /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s3-integrator-2`
+  → `stage 1: pass;  stage 2: pass;  stage 3: pass;  claimed stage: 3 on the shipped checks`
+  (stage-4 pass not claimed — stage 4 was not built) — evidence: `checks-exposure/s3-integrator-2/report.json`, stage-1.log, stage-2.log, stage-3.log.
+
+## Known gaps
+
+- The local world_1.py sample quarter (stage-3 starting policy) CANNOT be recorded: the
+  world sim fails with `POST /plans: no response within 1 s` on day 0 (spec §2's 1 s
+  request limit; scratch services are stopped). The full suite and the isolated harness run
+  pass, so this is a performance gap in the committed starting policy, not a correctness
+  failure — see `jobs/stage-3/evidence/baseline.txt` for the traceback.
+- Held-quarters scoring is NOT MEASURABLE either: `harness/keys/exposure-held-quarters.jsonl.gz`
+  is absent (see jobs/stage-2/evidence/baseline.txt). No score is reported.
