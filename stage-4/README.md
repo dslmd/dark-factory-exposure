@@ -1,20 +1,20 @@
-# Exposure stage 3
+# Exposure stage 4
 
-Stage-3 backend for Exposure: releases can carry `requires` (up to 10 requirements naming
-another package of the same ecosystem, with a version range); exposures gain `via` (the
-top-level packages from which the exposure's package can be reached) and `GET /exposures`,
-`GET /summary` and `GET /deployments/{id}` accept `as_of` (the fleet as it stood at the end
-of that day); plans follow stage-3's rules 3 and 4 (rule 3 gains its third sentence; rule 4
-is replaced); and `POST /_test/import` also accepts a stage-2 document (releases require
-nothing, ecosystems kept, the quarter continues from the export, `as_of_floor` travels with it).
-Stage-1 and stage-2 requirements continue to apply unchanged.
+Stage-4 backend for Exposure: the feed amends and withdraws advisories (a new severity moves
+fix-by days; an amendment or withdrawal after a flagged exploit is still accepted), a late
+flag may name the day the exploit really started (`since`), a scan may arrive up to 14 days
+late (late scans change what the service knew about earlier days), the team can read what it
+knew about a day at an earlier time (`as_of` together with `known`), a team can accept the
+risk of an exposure until a day (`POST /acceptances`), and the starting policy leaves every
+exposure accepted on the plan's day off the list and gives it weight 0. Exposures are derived
+from the raw timeline on read — never stored. Stage-1–3 requirements continue to apply.
 
 ## Open or run it
 
 ```sh
-cd result/stage-3
-docker build -t exposure-stage-3 .
-docker run -d -p 8080:8080 -e PORT=8080 exposure-stage-3
+cd result/stage-4
+docker build -t exposure-stage-4 .
+docker run -d -p 8080:8080 -e PORT=8080 exposure-stage-4
 ```
 
 `GET /health` → 200 `{"status": "ok"}`. The service listens on `PORT` (default 8080),
@@ -23,29 +23,30 @@ run time (stdlib only, dependencies vendored in the image).
 
 ## What you will see
 
-- `POST /releases` with `{"ecosystem": "wren", "package": "app", "version": "2.1.0", "day": 3,
-  "requires": [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]}`
-  → `201 {"release": {..., "requires": [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]}}`
-  (a release without `requires` → record shows `"requires": []`).
-- `GET /exposures?as_of=3` → the exposures open at the end of day 3, each with the `via`
-  computed from the latest scan ≤ 3 and the advisory's exploited/overdue as of day 3.
-- `GET /summary?as_of=3` → `{"day": 3, ...}` with counts and `risk` worked out from the
-  exposures open at the end of day 3.
+- `POST /advisories/{id}/amendments` with `{"day": 8, "severity": 70}` → 200, the advisory
+  carries the new severity, `amended_day` 8, and its current ranges/severity.
+- `POST /advisories/{id}/exploited` with `{"day": 10, "since": 4}` → 200, `exploited_day` 4
+  (the flag request's day is stored privately, never outward).
+- `POST /acceptances` with `{"deployment_id": "d1", "advisory_id": "A1", "until": 20, "day": 8}`
+  → 201 `{"acceptance": {"deployment_id": "d1", "advisory_id": "A1", "from": 8, "until": 20}}`.
+- `GET /exposures?as_of=8&known=12` → the exposures open at the end of day 8 as the service
+  knew it at the end of day 12 (late scans and flags after day 8 count).
+- `GET /summary?as_of=8&known=12` → `{"day": 8, ...}` with counts and `risk` on that day
+  (weight 0 and not overdue on accepted days).
+- `GET /plans?day=<plan day>` → the starting policy with every accepted exposure off the list.
 
 ## How it was checked
 
-- `harness/bin/df-check stage-3 integrate` → exit 0 (all groups PASS; manual AC1/AC32: harness run, below)
-  at 2026-12-16T13:14Z — evidence: `jobs/stage-3/evidence/20261216T131435Z-integrate.log`.
-- Request's check command, isolated (offline container): `cd hack/starfield-buildathon-2026 && .venv/bin/python -m harness run --track exposure --repo /Users/yuweisun/dark-factory/hack/band-work/result --stage 3 --mode isolated --out /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s3-integrator-2`
-  → `stage 1: pass;  stage 2: pass;  stage 3: pass;  claimed stage: 3 on the shipped checks`
-  (stage-4 pass not claimed — stage 4 was not built) — evidence: `checks-exposure/s3-integrator-2/report.json`, stage-1.log, stage-2.log, stage-3.log.
+- `harness/bin/df-check stage-4` → exit 0 (all groups PASS; AC32/AC1 manual) at
+  2026-12-16T19:32Z — evidence: `jobs/stage-4/evidence/20261216T193216Z-all.log`
+- Request's check command, isolated (offline container): `cd hack/starfield-buildathon-2026 && .venv/bin/python -m harness run --track exposure --repo /Users/yuweisun/dark-factory/hack/band-work/result --stage 4 --mode isolated --out /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-integrator-1`
+  → `stage 1: pass; stage 2: pass; stage 3: pass; stage 4: pass; highest contiguous stage: 4; claimed stage: 4 on the shipped checks` — evidence: `checks-exposure/s4-integrator-1/report.json`
 
 ## Known gaps
 
-- The local world_1.py sample quarter (stage-3 starting policy) CANNOT be recorded: the
-  world sim fails with `POST /plans: no response within 1 s` on day 0 (spec §2's 1 s
-  request limit; scratch services are stopped). The full suite and the isolated harness run
-  pass, so this is a performance gap in the committed starting policy, not a correctness
-  failure — see `jobs/stage-3/evidence/baseline.txt` for the traceback.
-- Held-quarters scoring is NOT MEASURABLE either: `harness/keys/exposure-held-quarters.jsonl.gz`
-  is absent (see jobs/stage-2/evidence/baseline.txt). No score is reported.
+- The stage-3 import scan rule — a scan dated before the highest day the imported document
+  records → `409 stale_time` — is enforced in the scan gate as of the W3 fix (in-tree,
+  handed off 2026-12-16T19:45Z, pending Verifier re-verification). The harness run and the
+  full suite were green before that fix; the W3 fix re-runs are pending at [MERGED].
+- Held-quarters score NOT MEASURABLE — `harness/keys/exposure-held-quarters.jsonl.gz` absent
+  (carried over from stage-2). No score is reported.
