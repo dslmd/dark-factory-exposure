@@ -198,54 +198,6 @@ def _outside_every_range(v, ranges):
     return True
 
 
-def _candidate_versions(state, exp, yanked):
-    """Released (text, key) pairs for (ecosystem, package) newer than the deployment's
-    running version, not yanked, that close the exposure. Ascending by version."""
-    eco, pkg = exp["ecosystem"], exp["package"]
-    dep = state["deployments"].get(exp["deployment_id"])
-    if dep is None:
-        return [], None, None
-    runs = {(p["ecosystem"], p["package"]): p["version"] for p in dep.get("packages", [])}
-    current_text = runs.get((eco, pkg))
-    if current_text is None or current_text != exp["version"]:
-        return [], None, None
-    adv = state["advisories"].get(exp["advisory_id"])
-    if adv is None or adv.get("ecosystem") != eco:
-        return [], None, None
-    rngs = _adv_ranges(adv)
-    if rngs is None:
-        return [], None, None
-    current_key = parse_version(current_text, eco)
-    if current_key is None:
-        return [], None, None
-    out = []
-    for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
-        v = parse_version(text, eco)
-        if v is None or v <= current_key:
-            continue
-        if (eco, pkg, v) in yanked:
-            continue
-        if _outside_every_range(v, rngs):
-            out.append((v, text))
-    out.sort(key=lambda x: x[0])
-    return out, current_text, current_key
-
-
-def _all_released_versions(state, eco, pkg, current_key, yanked):
-    """Released (text, key) pairs of (eco, pkg) newer than `current_key`, not yanked.
-    Ascending by version."""
-    out = []
-    for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
-        v = parse_version(text, eco)
-        if v is None or v <= current_key:
-            continue
-        if (eco, pkg, v) in yanked:
-            continue
-        out.append((v, text))
-    out.sort(key=lambda x: x[0])
-    return out
-
-
 def _plan(state, day, slots):
     """The stage-3 policy. Returns the upgrade list (in addition order)."""
     yanked = _yanked_keys(state, day)
@@ -253,6 +205,49 @@ def _plan(state, day, slots):
     upgrades = []
     slot_keys = set()   # (ecosystem, package, version_key) of shared upgrades already taken
     slots_used = 0
+
+    # ---- per-call caches (parsed versions are the hot path) ----
+    key_cache = {}      # (ecosystem, text) -> version key | None
+    rel_cache = {}      # (ecosystem, package) -> sorted [(key, text)], yanked filtered
+    range_cache = {}    # advisory_id -> rngs | None
+
+    def key_of(eco, text):
+        if text is None:
+            return None
+        k = (eco, text)
+        v = key_cache.get(k)
+        if v is None:
+            v = parse_version(text, eco)
+            key_cache[k] = v
+        return v
+
+    def released_for(eco, pkg):
+        """All released (key, text) pairs of (eco, pkg), yanked excluded, ascending by key."""
+        k = (eco, pkg)
+        out = rel_cache.get(k)
+        if out is None:
+            out = []
+            for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
+                v = key_of(eco, text)
+                if v is None:
+                    continue
+                if (eco, pkg, v) in yanked:
+                    continue
+                out.append((v, text))
+            out.sort(key=lambda x: x[0])
+            rel_cache[k] = out
+        return out
+
+    def adv_rngs(advisory_id):
+        rngs = range_cache.get(advisory_id)
+        if rngs is None:
+            adv = state["advisories"].get(advisory_id)
+            if adv is None:
+                rngs = None
+            else:
+                rngs = _adv_ranges(adv)
+            range_cache[advisory_id] = rngs
+        return rngs
 
     # ---- exposure list: open, windows include the plan's day, not frozen, closable ----
     def build_list():
@@ -276,15 +271,15 @@ def _plan(state, day, slots):
             adv = state["advisories"].get(exp["advisory_id"])
             if adv is None or adv.get("ecosystem") != eco or adv.get("package") != pkg:
                 continue
-            rngs = _adv_ranges(adv)
+            rngs = adv_rngs(exp["advisory_id"])
             if rngs is None:
                 continue
-            current_key = parse_version(current_text, eco)
+            current_key = key_of(eco, current_text)
             if current_key is None:
                 continue
             # some released, non-yanked version newer than the running one closes it?
-            if not any(_outside_every_range(v, rngs) for v, _t in
-                       _all_released_versions(state, eco, pkg, current_key, yanked)):
+            if not any(_outside_every_range(v, rngs) for v, _t in released_for(eco, pkg)
+                       if v > current_key):
                 continue
             ranked.append((_weight(state, exp, day), exp["deployment_id"], exp["advisory_id"], exp, rngs, dep, eco, pkg, current_text, current_key))
         ranked.sort(key=lambda x: (-x[0], x[1], x[2]))
@@ -294,14 +289,11 @@ def _plan(state, day, slots):
         return [u for u in upgrades if u["deployment_id"] == dep_id]
 
     def slot_cost_for(eco, pkg, text):
-        v = parse_version(text, eco)
+        v = key_of(eco, text)
         return deps.slot_cost(eco, pkg, v, slot_keys)
 
-    def slots_used_after(candidate):
-        return slots_used + slot_cost_for(candidate["ecosystem"], candidate["package"], candidate["version"])
-
     def fits_slots(candidate):
-        return slots_used_after(candidate) <= slots
+        return slots_used + slot_cost_for(candidate["ecosystem"], candidate["package"], candidate["version"]) <= slots
 
     def rule3_allows(dep_id, candidate_upgrades):
         """rule 3 third sentence for the whole plan of one deployment (existing + the
@@ -319,13 +311,106 @@ def _plan(state, day, slots):
         cost = slot_cost_for(candidate["ecosystem"], candidate["package"], candidate["version"])
         slots_used += cost
         if candidate["ecosystem"] != "plain":
-            slot_keys.add((candidate["ecosystem"], candidate["package"], parse_version(candidate["version"], candidate["ecosystem"])))
+            slot_keys.add((candidate["ecosystem"], candidate["package"], key_of(candidate["ecosystem"], candidate["version"])))
 
     def candidate_upgrade(dep_id, eco, pkg, text):
         return {"deployment_id": dep_id, "ecosystem": eco, "package": pkg, "version": text}
 
+    def base_cost(v, eco, pkg):
+        if eco == "plain":
+            return 1
+        return 0 if (eco, pkg, v) in slot_keys else 1
+
+    def _best_set(exp, dep, eco, pkg, rngs, current_text, current_key):
+        """The fewest-upgrade set of one deployment whose application together closes the
+        exposure (rule 3 satisfied, within slots, at most one upgrade per deployment and
+        package), or None. The set's order: the exposure's package first, then the other
+        packages in package order. Tie-break: the smallest set; among equal-size sets, the
+        one whose upgrade of the exposure's package is the oldest version; then other members
+        in package order with ascending versions."""
+        dep_id = dep["deployment_id"]
+        running = list(dep.get("packages", []))
+
+        existing = [u for u in upgrades if u["deployment_id"] == dep_id]
+        upgraded_pkgs = {(u["ecosystem"], u["package"]) for u in existing}
+
+        # exposure candidates: released, non-yanked, newer than current, outside every range
+        cands = [(v, text) for v, text in released_for(eco, pkg)
+                 if v > current_key and _outside_every_range(v, rngs)]
+        if not cands:
+            return None
+
+        other = sorted(
+            [p for p in running
+             if (p["ecosystem"], p["package"]) != (eco, pkg)
+             and (p["ecosystem"], p["package"]) not in upgraded_pkgs],
+            key=lambda p: (p["ecosystem"], p["package"]),
+        )
+        other_cands = {}
+        for p in other:
+            p_key = key_of(p["ecosystem"], p["version"])
+            if p_key is None:
+                continue
+            versions = [(v, text) for v, text in released_for(p["ecosystem"], p["package"])
+                        if v > p_key]
+            if versions:
+                other_cands[(p["ecosystem"], p["package"])] = versions
+
+        # cheap bounds: every set contains the exposure's upgrade, so its cost is at
+        # least the minimum base cost; if that alone cannot fit, no set can.
+        base_costs = [base_cost(v, eco, pkg) for v, _t in cands]
+        if slots_used + min(base_costs) > slots:
+            return None
+
+        def rule3_ok(set_upgrades):
+            full = existing + set_upgrades
+            carried = deps.carried_out(running, full)
+            upgraded = {(u["ecosystem"], u["package"]) for u in full}
+            return deps.requires_hold(state["releases"], carried, upgraded)
+
+        # k = 0: just the exposure's package
+        for i, (v, text) in enumerate(cands):
+            if slots_used + base_costs[i] > slots:
+                continue
+            base = candidate_upgrade(dep_id, eco, pkg, text)
+            if rule3_ok([base]):
+                return [base]
+
+        # k >= 1
+        if not other_cands:
+            return None
+        combo_keys = list(other_cands.keys())
+        for k in range(1, len(combo_keys) + 1):
+            for i, (v, text) in enumerate(cands):
+                bcost = base_costs[i]
+                if slots_used + bcost > slots:
+                    continue
+                base = candidate_upgrade(dep_id, eco, pkg, text)
+                for combo in itertools.combinations(combo_keys, k):
+                    # incremental slot accounting, then rule 3
+                    product_iter = itertools.product(*(other_cands[key] for key in combo))
+                    for version_combo in product_iter:
+                        total = slots_used + bcost
+                        texts = []
+                        for key, (vv, tt) in zip(combo, version_combo):
+                            if key[0] == "plain":
+                                total += 1
+                            elif (key[0], key[1], vv) not in slot_keys:
+                                total += 1
+                            texts.append((key, tt))
+                        if total > slots:
+                            continue
+                        set_upgrades = [base] + [candidate_upgrade(dep_id, key[0], key[1], tt)
+                                                 for key, tt in texts]
+                        if rule3_ok(set_upgrades):
+                            return set_upgrades
+        return None
+
+    # the ranked exposure list is build-independent of the plan (the walk and the
+    # fallback both skip already-upgraded exposures per exposure), so build it once.
+    ranked = build_list()
+
     while True:
-        ranked = build_list()
         added = False
 
         # ---- the walk: for each exposure in rank order, add the oldest allowed
@@ -334,8 +419,11 @@ def _plan(state, day, slots):
         for weight, dep_id, advisory_id, exp, rngs, dep, eco, pkg, current_text, current_key in ranked:
             if any(u["deployment_id"] == dep_id and u["ecosystem"] == eco and u["package"] == pkg for u in upgrades):
                 continue
-            cands, _ct, _ck = _candidate_versions(state, exp, yanked)
-            for v, text in cands:
+            for v, text in released_for(eco, pkg):
+                if v <= current_key:
+                    continue
+                if not _outside_every_range(v, rngs):
+                    continue
                 cand = candidate_upgrade(dep_id, eco, pkg, text)
                 if not fits_slots(cand):
                     continue
@@ -353,14 +441,13 @@ def _plan(state, day, slots):
         # ---- fallback: the first exposure on the list that a set of upgrades of its
         # deployment (rule 3 allowed together, within slots, member packages at most
         # once per deployment and package) would close. Minimal size; ties: the set whose
-        # version of the exposure's package is the oldest. Order inside the set: the
-        # exposure's package first, then the other packages in package order.
+        # version of the exposure's package is the oldest version. Order inside the set:
+        # the exposure's package first, then the other packages in package order.
         fallback = False
         for weight, dep_id, advisory_id, exp, rngs, dep, eco, pkg, current_text, current_key in ranked:
             if any(u["deployment_id"] == dep_id and u["ecosystem"] == eco and u["package"] == pkg for u in upgrades):
                 continue
-            set_upgrades = _best_set(state, day, slots, upgrades, slots_used, slot_keys,
-                                     yanked, exp, dep, eco, pkg, current_text, current_key)
+            set_upgrades = _best_set(exp, dep, eco, pkg, rngs, current_text, current_key)
             if set_upgrades is None:
                 continue
             for u in set_upgrades:
@@ -371,96 +458,3 @@ def _plan(state, day, slots):
             continue
 
         return upgrades
-
-
-def _best_set(state, day, slots, upgrades, slots_used, slot_keys, yanked,
-              exp, dep, eco, pkg, current_text, current_key):
-    """The fewest-upgrade set of one deployment whose application together closes the
-    exposure (rule 3 satisfied, within slots, at most one upgrade per deployment and
-    package), or None. The set's order: the exposure's package first, then the other
-    packages in package order. Tie-break: the smallest set; among equal-size sets, the
-    one whose upgrade of the exposure's package is the oldest version."""
-    dep_id = dep["deployment_id"]
-    running = list(dep.get("packages", []))
-    other = sorted(
-        [p for p in running
-         if (p["ecosystem"], p["package"]) != (eco, pkg)
-         and not any(u["deployment_id"] == dep_id and u["ecosystem"] == p["ecosystem"] and u["package"] == p["package"]
-                     for u in upgrades)],
-        key=lambda p: (p["ecosystem"], p["package"]),
-    )
-    other_cands = {}
-    for p in other:
-        p_key = parse_version(p["version"], p["ecosystem"])
-        if p_key is None:
-            continue
-        versions = _all_released_versions(state, p["ecosystem"], p["package"], p_key, yanked)
-        if versions:
-            other_cands[(p["ecosystem"], p["package"])] = versions
-
-    adv = state["advisories"].get(exp["advisory_id"])
-    rngs = _adv_ranges(adv) if adv else None
-    if rngs is None:
-        return None
-    cands = []
-    for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
-        v = parse_version(text, eco)
-        if v is None or v <= current_key:
-            continue
-        if (eco, pkg, v) in yanked:
-            continue
-        if not _outside_every_range(v, rngs):
-            continue
-        cands.append((v, text))
-    cands.sort(key=lambda x: x[0])
-    if not cands:
-        return None
-
-    existing = [u for u in upgrades if u["deployment_id"] == dep_id]
-
-    def slots_ok(set_upgrades):
-        total = slots_used
-        new_keys = set(slot_keys)
-        for u in set_upgrades:
-            v = parse_version(u["version"], u["ecosystem"])
-            if u["ecosystem"] == "plain":
-                total += 1
-            elif (u["ecosystem"], u["package"], v) not in new_keys:
-                total += 1
-                new_keys.add((u["ecosystem"], u["package"], v))
-        return total <= slots
-
-    def rule3_ok(set_upgrades):
-        full = existing + set_upgrades
-        carried = deps.carried_out(running, full)
-        upgraded = {(u["ecosystem"], u["package"]) for u in full}
-        return deps.requires_hold(state["releases"], carried, upgraded)
-
-    # Smallest set wins; ties: oldest exposure-package version. Ascend k, then
-    # ascend V, then combinations in package order, then ascending versions.
-    for k in range(0, len(other_cands) + 1):
-        if k == 0:
-            combos = [()]
-        else:
-            combos = list(itertools.combinations(list(other_cands.keys()), k))
-        for v, text in cands:
-            base = {"deployment_id": dep_id, "ecosystem": eco, "package": pkg, "version": text}
-            for combo in combos:
-                if not combo:
-                    sets = [[base]]
-                else:
-                    sets = []
-                    for version_combo in itertools.product(
-                            *[other_cands[key] for key in combo]):
-                        s = [base]
-                        for key, (vv, tt) in zip(combo, version_combo):
-                            s.append({"deployment_id": dep_id, "ecosystem": key[0],
-                                      "package": key[1], "version": tt})
-                        sets.append(s)
-                for set_upgrades in sets:
-                    if not slots_ok(set_upgrades):
-                        continue
-                    if not rule3_ok(set_upgrades):
-                        continue
-                    return set_upgrades
-    return None
