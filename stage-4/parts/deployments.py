@@ -5,7 +5,9 @@ Spec §8 / §Ecosystems / §Freezes + stage-4 §Late scans.
 Scans store packages sorted by ecosystem name, then package name (string compare),
 entries as written (ecosystem default plain). unknown_release is keyed on
 (ecosystem, package, same-version). A scan's `day` may be up to 14 lower than the
-highest accepted day (§Late scans); anything lower is 409 stale_time. Scans are
+highest accepted day (§Late scans); anything lower is 409 stale_time. After a
+document import (stage-3 or earlier), the scan's `day` must also be at least the
+import floor — the imported document's highest `day` — else 409 stale_time. Scans are
 stored unsorted, each with its own seq; the record (scan 200 response, GET) derives
 packages from the last scan in the (day, seq) ordering and last_scan_day from the
 highest day among the deployment's scans. POST /freezes records a freeze of a
@@ -182,7 +184,12 @@ def scans_post(self, deployment_id, query=None):
                 return
             return self.send_json(replay[0], replay[1])
         # Stage-4 §Late scans: the scan's day may be up to 14 lower than the
-        # highest accepted day; anything lower is 409 stale_time.
+        # highest accepted day; anything lower is 409 stale_time. After a
+        # stage-3 (or stage-2/stage-1) import the floor is the document's
+        # highest day: a scan dated before it is 409 stale_time too.
+        floor = state.get("as_of_floor", 0)
+        if day < floor:
+            return self.fail(409, "stale_time", "day %d is before the import floor %d" % (day, floor))
         if day < state["highest_day"] - 14:
             return self.fail(409, "stale_time", "day %d is more than 14 days below the highest accepted day %d" % (day, state["highest_day"]))
 
