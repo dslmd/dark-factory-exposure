@@ -1,162 +1,469 @@
-"""Stage-1 scaffold. The same floor for every track: `toy`, `tablekeeper`,
-`pocketful`.
+#!/usr/bin/env python3
+"""Exposure stage-1 service — W1 skeleton (builder-a).
 
-A starting point, not an implementation. It does the three things the harness needs
-in order to talk to you at all -- bind `PORT`, answer `/health`, accept a fixture on
-`/_test/reset` -- plus signup and login, so the suite can get far enough to tell you
-something useful. Every other endpoint answers 501 `not_implemented`.
-
-Run the harness against it and you get a legible list of what is missing. That list
-is your backlog. Replace this file, or grow it; nothing here is precious, and no part
-of it is the answer.
+A ThreadingHTTPServer app. Route table + load_parts() for the parts modules
+(W2+), the shared helpers every part relies on (auth, validation, storage,
+idempotency, stale-time), and the two W1-owned endpoints: GET /health and
+POST /_test/reset (§4). Parts import `from app import route` and register their
+own routes at import time; nothing serves until main() runs.
 """
 from __future__ import annotations
 
-try:
-    from .passwords import hash_password, verify_password
-except ImportError:
-    from passwords import hash_password, verify_password
-
+import importlib
 import json
 import os
 import re
-import uuid
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlsplit
 
-STATE: dict = {"fixture": {}, "users": {}, "by_email": {}, "tokens": {}}
+STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 
+ROUTES = []  # (method, compiled path pattern, handler)
+LOCK = threading.Lock()  # one process-wide lock for the store
+
+_state = None  # loaded lazily at first request
+
+
+# ---------------------------------------------------------------- storage
+
+def default_state():
+    return {
+        "highest_day": 0,                       # §3: highest day accepted so far
+        "teams": {},                            # team_id -> {"team_id", "token"}
+        "deployments": {},                      # deployment_id -> record (§4/§8)
+        "tokens": {},                           # token -> {"role", "team_id"}
+        "held_ever": [],                        # every token ever granted (§5)
+        "releases": {},                         # package -> {version: day}
+        "advisories": {},                       # advisory_id -> record
+        "plans": {},                            # day (as string) -> {"day", "slots", "upgrades"}
+        "idempotency": {},                      # caller_identity -> {key: {path, body, status, payload}}
+        "exposures": [],                        # open exposures (§9): opened_day/fix_by never change
+    }
+
+
+def _read_state_file():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("state file is not an object")
+        return data
+    except FileNotFoundError:
+        return default_state()
+    except (ValueError, OSError) as e:
+        raise RuntimeError(f"state.json is unreadable: {e}") from e
+
+
+def load_state():
+    global _state
+    if _state is None:
+        _state = _read_state_file()
+    return _state
+
+
+def save_state():
+    """Atomic temp file + os.replace. Caller holds LOCK."""
+    state = load_state()
+    tmp = STATE_FILE + f".tmp.{os.getpid()}.{threading.get_ident()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(tmp, STATE_FILE)
+
+
+# ---------------------------------------------------------------- routing
+
+def route(method, pattern):
+    def add(handler):
+        ROUTES.append((method, re.compile(pattern), handler))
+        return handler
+    return add
+
+
+def find(method, target):
+    """-> (handler, path groups, query, status). status is 0 on match, 404/405 otherwise."""
+    url = urlsplit(target)
+    query = parse_qs(url.query)
+    status = 404
+    for m, pattern, handler in ROUTES:
+        match = pattern.fullmatch(url.path)
+        if match:
+            if m == method:
+                return handler, match.groups(), query, 0
+            status = 405
+    return None, (), query, status
+
+
+def load_parts(names):
+    """Import each planned part. A part that is not written yet is skipped; a part that
+    exists but throws on import fails loudly."""
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as e:
+            if not e.name or (e.name != name and not name.startswith(e.name + ".")):
+                raise
+
+
+# ---------------------------------------------------------------- validation
+
+def parse_version(text):
+    """§3: MAJOR.MINOR.PATCH, 3 parts (<=9 digits each), no leading zero (0 allowed).
+    Returns the (maj, min, pat) tuple of ints, or None."""
+    if not isinstance(text, str):
+        return None
+    m = re.fullmatch(r"([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", text)
+    if not m:
+        return None
+    parts = []
+    for piece in m.groups():
+        if len(piece) > 1 and piece.startswith("0"):
+            return None
+        parts.append(int(piece))
+    return tuple(parts)
+
+
+def is_package_name(text):
+    return isinstance(text, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", text) is not None
+
+
+def is_id(text):
+    return isinstance(text, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", text) is not None
+
+
+def parse_range(value):
+    """§3: {"introduced": v|null, "fixed": v|null}; when both are versions, introduced < fixed.
+    Returns (introduced, fixed) (version tuples or None) or None."""
+    if not isinstance(value, dict):
+        return None
+    if set(value) != {"introduced", "fixed"}:
+        return None
+    intro_raw, fixed_raw = value["introduced"], value["fixed"]
+    if intro_raw is not None and parse_version(intro_raw) is None:
+        return None
+    if fixed_raw is not None and parse_version(fixed_raw) is None:
+        return None
+    if intro_raw is not None and fixed_raw is not None:
+        intro, fixed = parse_version(intro_raw), parse_version(fixed_raw)
+        if intro >= fixed:
+            return None
+    intro = parse_version(intro_raw) if intro_raw is not None else None
+    fixed = parse_version(fixed_raw) if fixed_raw is not None else None
+    return intro, fixed
+
+
+def compare_version(a, b):
+    return (a > b) - (a < b)
+
+
+# ---------------------------------------------------------------- handler
 
 class Handler(BaseHTTPRequestHandler):
-    """Routes each request to a handler method."""
     protocol_version = "HTTP/1.1"
+    server_version = "exposure"
+    timeout = 10  # socket read timeout (§2: per-request timeout 1 s for normal calls)
 
     def log_message(self, *args):
         pass
 
-    # ---- plumbing you can keep ----
-    def send_json(self, status: int, payload) -> None:
-        """Send `payload` as JSON, or an empty body when it is None."""
-        body = b"" if payload is None else json.dumps(payload).encode()
+    # ---- plumbing ----
+    def send_json(self, status, payload=None):
+        body = b"" if payload is None else json.dumps(payload).encode("utf-8")
         self.send_response(status)
         if body:
             self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if body:
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
-    def fail(self, status: int, code: str) -> None:
-        """Every 4xx and 5xx carries this shape. See the spec, §5."""
-        self.send_json(status, {"error": {"code": code, "message": code}})
+    def fail(self, status, code, message=None):
+        self.send_json(status, {"error": {"code": code, "message": message or code}})
 
-    def body(self) -> dict:
-        """The JSON object in the request body; {} if empty, None if not an object."""
+    def read_body(self):
         length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b""
+        return self.rfile.read(length) if length else b""
+
+    def body_json(self):
+        """The JSON object in the request body. A non-object or non-JSON body is the
+        caller's 422 validation_failed (§4). Sends the 422 and returns None on failure."""
+        raw = self.read_body()
         if not raw:
             return {}
         try:
             parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) else None
         except ValueError:
-            return None          # caller turns this into 400 malformed_request
+            self.fail(422, "validation_failed", "body is not JSON")
+            return None
+        if not isinstance(parsed, dict):
+            self.fail(422, "validation_failed", "body must be a JSON object")
+            return None
+        return parsed
 
-    def do_GET(self):  # pylint: disable=invalid-name
-        """Route a GET request."""
-        self.route("GET")
+    def caller(self):
+        """-> {"role", "token", "team_id"} or None (§5)."""
+        auth = self.headers.get("Authorization") or ""
+        if not auth.startswith("Bearer "):
+            return None
+        token = auth[len("Bearer "):].strip()
+        if not token:
+            return None
+        state = load_state()
+        rec = state["tokens"].get(token)
+        if rec is None:
+            return None
+        return {"role": rec["role"], "token": token, "team_id": rec.get("team_id")}
 
-    def do_POST(self):  # pylint: disable=invalid-name
-        """Route a POST request."""
-        self.route("POST")
+    def caller_identity(self, caller):
+        """§12: the caller, not its token — keys survive a token refresh."""
+        if caller["role"] == "team":
+            return "team:" + caller["team_id"]
+        return caller["role"]
 
-    def do_PATCH(self):  # pylint: disable=invalid-name
-        """Route a PATCH request."""
-        self.route("PATCH")
+    def check_day(self, day):
+        """§3 stale_time: returns True, or sends 409 and returns False."""
+        state = load_state()
+        if isinstance(day, bool) or not isinstance(day, int):
+            self.fail(422, "validation_failed", "day must be an integer >= 0")
+            return False
+        if day < 0:
+            self.fail(422, "validation_failed", "day must be an integer >= 0")
+            return False
+        if day < state["highest_day"]:
+            self.fail(409, "stale_time", f"day {day} is below the highest accepted day {state['highest_day']}")
+            return False
+        return True
 
-    def route(self, method: str) -> None:
-        """Dispatch on method and path; anything unrouted answers 501."""
-        path = urlparse(self.path).path.rstrip("/") or "/"
+    def set_highest_day(self, day):
+        state = load_state()
+        if day > state["highest_day"]:
+            state["highest_day"] = day
 
-        # --- the three the harness needs before anything else works ---
-        if method == "GET" and path == "/health":
-            return self.send_json(200, {"status": "ok"})
+    def idempotency_key(self):
+        """§12: the Idempotency-Key header, or a 422 and None."""
+        key = self.headers.get("Idempotency-Key")
+        if key is None or not (1 <= len(key) <= 200):
+            self.fail(422, "validation_failed", "Idempotency-Key must be 1-200 characters")
+            return None
+        return key
 
-        if method == "POST" and path == "/_test/reset":
-            fixture = self.body()
-            if fixture is None:
-                return self.fail(400, "malformed_request")
-            # Delete all state and load the fixture. Synchronous: when you return
-            # 204 the next request must see this fixture and nothing else.
-            STATE["fixture"] = {k: v for k, v in fixture.items() if k != "users"}
-            STATE["users"] = {}
-            STATE["by_email"] = {}
-            STATE["tokens"] = {}
-            for user in fixture.get("users", []):
-                user = {**user, "password": hash_password(user["password"])}
-                STATE["users"][user["id"]] = user
-                STATE["by_email"][user["email"].lower()] = user
-            return self.send_json(204, None)
+    def replay_or_fresh(self, caller, key, path, body):
+        """§12: a repeated (caller-scoped key + same body on the same path) returns the
+        first response again. Returns (replay_status, replay_payload) to replay as-is,
+        ("stop",) when a response was already sent (422 missing key / 409 reuse), or None to proceed.
+        Caller holds LOCK; caller passes the parsed body."""
+        state = load_state()
+        entry = state["idempotency"].get(self.caller_identity(caller), {}).get(key)
+        if entry is None:
+            return None
+        if entry["path"] == path and entry["body"] == body:
+            return entry["status"], entry["payload"]
+        self.fail(409, "idempotency_key_reuse")
+        return ("stop",)
 
-        # --- auth, so the suite can reach your endpoints at all ---
-        if method == "POST" and path == "/auth/signup":
-            return self.signup()
-        if method == "POST" and path == "/auth/login":
-            return self.login()
+    def store_response(self, caller, key, path, body, status, payload):
+        """§12: the first response (including refusals) is stored and replayed later."""
+        state = load_state()
+        caller_id = self.caller_identity(caller)
+        state["idempotency"].setdefault(caller_id, {})[key] = {
+            "path": path,
+            "body": body,
+            "status": status,
+            "payload": payload,
+        }
 
-        # --- everything else is yours to write ---
-        return self.fail(501, "not_implemented")
+    # ---- dispatch ----
+    def _dispatch(self, method):
+        handler, groups, query, status = find(method, self.path)
+        if handler is None:
+            if status == 405:
+                self.fail(405, "method_not_allowed")
+            else:
+                self.fail(404, "not_found")
+            return
+        try:
+            handler(self, *groups, query=query)
+        except Exception:
+            try:
+                self.fail(500, "internal_error", "unexpected error")
+            except Exception:
+                pass
 
-    def signup(self):
-        """POST /auth/signup: create a user and return a token."""
-        data = self.body()
-        if data is None:
-            return self.fail(400, "malformed_request")
-        email, password = data.get("email"), data.get("password")
-        if not isinstance(email, str) or not isinstance(password, str):
-            return self.fail(400, "malformed_request")
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+", email) or len(password) < 8:
-            return self.fail(422, "validation_failed")
-        if email.lower() in STATE["by_email"]:
-            return self.fail(409, "email_taken")
-        user = {"id": f"u_{uuid.uuid4().hex[:8]}", "email": email,
-                "password": hash_password(password), "display_name": data.get("display_name")}
-        STATE["users"][user["id"]] = user
-        STATE["by_email"][email.lower()] = user
-        token = uuid.uuid4().hex
-        STATE["tokens"][token] = user["id"]
-        return self.send_json(201, {"user_id": user["id"],
-                                    "display_name": user["display_name"],
-                                    "token": token})
+    def do_GET(self):
+        self._dispatch("GET")
 
-    def login(self):
-        """POST /auth/login: check the password and return a new token."""
-        data = self.body()
-        if data is None:
-            return self.fail(400, "malformed_request")
-        user = STATE["by_email"].get(str(data.get("email", "")).lower())
-        if user is None or not verify_password(data.get("password"), user["password"]):
-            return self.fail(401, "unauthenticated")
-        token = uuid.uuid4().hex
-        STATE["tokens"][token] = user["id"]
-        return self.send_json(200, {"user_id": user["id"],
-                                    "display_name": user["display_name"],
-                                    "token": token})
+    def do_POST(self):
+        self._dispatch("POST")
 
-
-class Server(ThreadingHTTPServer):
-    """A threaded server with a listen backlog deep enough for the harness."""
-    # The harness may have 50 requests in flight. The stdlib default of 5 drops
-    # connections well below that -- a real source of phantom stage-3 failures.
-    request_queue_size = 256
-    daemon_threads = True
+    def do_PATCH(self):
+        self._dispatch("PATCH")
 
 
-def main() -> None:
+# ---------------------------------------------------------------- W1 routes
+
+@route("GET", "/health")
+def health(self, query=None):
+    self.send_json(200, {"status": "ok"})
+
+
+@route("POST", "/_test/reset")
+def test_reset(self, query=None):
+    data = self.body_json()
+    if data is None:
+        return
+    with LOCK:
+        state = load_state()
+        error = self._validate_fixture(data)
+        if error is not None:
+            self.fail(422, "validation_failed", error)
+            return
+        state.clear()
+        state.update(_fixture_state(data))
+        save_state()
+        self.send_json(204, None)
+
+
+def _fixture_state(data):
+    """Build the reset state: teams/deployments/tokens from the fixture; everything else
+    cleared (§4). Tokens (teams + feed/scanner/ops) become the caller tokens."""
+    teams = {}
+    deployments = {}
+    tokens = {}
+    held_ever = []
+    for team in data["teams"]:
+        teams[team["team_id"]] = {"team_id": team["team_id"], "token": team["token"]}
+        tokens[team["token"]] = {"role": "team", "team_id": team["team_id"]}
+        held_ever.append(team["token"])
+    for dep in data["deployments"]:
+        deployments[dep["deployment_id"]] = {
+            "deployment_id": dep["deployment_id"],
+            "team_id": dep["team_id"],
+            "criticality": dep["criticality"],
+            "windows": list(dep["windows"]),
+            "base_criticality": dep["criticality"],
+            "base_windows": list(dep["windows"]),
+            "packages": [],
+            "last_scan_day": None,
+            "changes": [],  # list of {"day", "criticality"?, "windows"?} (§8)
+        }
+    feed, scanner, ops = data["feed_token"], data["scanner_token"], data["ops_token"]
+    for token, role in ((feed, "feed"), (scanner, "scanner"), (ops, "ops")):
+        tokens[token] = {"role": role, "team_id": None}
+        held_ever.append(token)
+    return {
+        "highest_day": 0,
+        "teams": teams,
+        "deployments": deployments,
+        "tokens": tokens,
+        "held_ever": sorted(set(held_ever)),
+        "releases": {},
+        "advisories": {},
+        "plans": {},
+        "idempotency": {},
+        "exposures": [],
+    }
+
+
+def _validate_fixture(self, data):
+    """Returns a short error string (→ 422) or None. §4: exact field names, unique ids and
+    tokens, criticality 1–5, windows non-empty/distinct/0–6, every deployment's team is a listed team."""
+    if not isinstance(data, dict):
+        return "body must be a JSON object"
+    if set(data) != {"teams", "deployments", "feed_token", "scanner_token", "ops_token"}:
+        return "body must carry exactly teams, deployments, feed_token, scanner_token and ops_token"
+    teams, deployments = data["teams"], data["deployments"]
+    if not isinstance(teams, list):
+        return "teams must be a list"
+    if not isinstance(deployments, list):
+        return "deployments must be a list"
+    for key in ("feed_token", "scanner_token", "ops_token"):
+        token = data[key]
+        if not isinstance(token, str) or not token.strip():
+            return f"{key} must be a non-empty string"
+    seen_tokens = set()
+    team_ids = set()
+    for team in teams:
+        if not isinstance(team, dict):
+            return "teams entries must be objects"
+        if set(team) != {"team_id", "token"}:
+            return "teams entries must carry exactly team_id and token"
+        tid, tok = team["team_id"], team["token"]
+        if not is_id(tid):
+            return f"invalid team_id {tid!r}"
+        if not isinstance(tok, str) or not tok.strip():
+            return "team tokens must be non-empty strings"
+        if tid in team_ids:
+            return f"duplicate team_id {tid!r}"
+        if tok in seen_tokens:
+            return f"duplicate token {tok!r}"
+        team_ids.add(tid)
+        seen_tokens.add(tok)
+    for key in ("feed_token", "scanner_token", "ops_token"):
+        tok = data[key]
+        if tok in seen_tokens:
+            return f"duplicate token {tok!r}"
+        seen_tokens.add(tok)
+    seen_ids = set(team_ids)
+    for dep in deployments:
+        if not isinstance(dep, dict):
+            return "deployments entries must be objects"
+        if set(dep) != {"deployment_id", "team_id", "criticality", "windows"}:
+            return "deployments entries must carry exactly deployment_id, team_id, criticality and windows"
+        did, tid, crit, windows = dep["deployment_id"], dep["team_id"], dep["criticality"], dep["windows"]
+        if not is_id(did):
+            return f"invalid deployment_id {did!r}"
+        if did in seen_ids:
+            return f"duplicate id {did!r}"
+        seen_ids.add(did)
+        if not is_id(tid):
+            return f"invalid team_id {tid!r}"
+        if tid not in team_ids:
+            return f"unknown team_id {tid!r}"
+        if isinstance(crit, bool) or not isinstance(crit, int):
+            return "criticality must be an integer"
+        if not (1 <= crit <= 5):
+            return "criticality must be 1-5"
+        if not isinstance(windows, list) or not windows:
+            return "windows must be a non-empty list"
+        for w in windows:
+            if isinstance(w, bool) or not isinstance(w, int):
+                return "windows entries must be integers 0-6"
+            if not (0 <= w <= 6):
+                return "windows entries must be integers 0-6"
+        if len(set(windows)) != len(windows):
+            return "windows must be distinct"
+    return None
+
+
+# method dispatch on self; reset/health handlers are registered above by decorator
+Handler._validate_fixture = _validate_fixture
+
+
+def main():
     """Serve on PORT (default 8080) until killed."""
-    port = int(os.environ.get("PORT", "8080"))     # the harness sets PORT
-    print(f"scaffold listening on 0.0.0.0:{port}", flush=True)
-    Server(("0.0.0.0", port), Handler).serve_forever()
+    if __name__ == "__main__":
+        # Parts import `from app import ...`. When app.py is run directly, this __main__
+        # module is a *different* copy from the `app` module — alias it so parts register
+        # into the same ROUTES the server dispatches on.
+        import sys
+        sys.modules.setdefault("app", sys.modules["__main__"])
+    port = int(os.environ.get("PORT", "8080"))  # the harness sets PORT
+    print(f"listening on 0.0.0.0:{port}", flush=True)
+    load_parts([
+        "parts.releases",
+        "parts.advisories",
+        "parts.deployments",
+        "parts.exposures",
+        "parts.tokens",
+        "parts.plans",
+        "parts.summary",
+        "parts.state_transfer",
+    ])
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
