@@ -293,13 +293,6 @@ def freezes_post(self, query=None):
         if until < from_:
             return self.fail(422, "validation_failed", "until must be >= from")
 
-        state = load_state()
-        dep = _find_deployment(state, deployment_id)
-        if dep is None:
-            return self.fail(404, "not_found", "unknown deployment")
-        if caller["role"] == "team" and dep["team_id"] != caller["team_id"]:
-            return self.fail(404, "not_found", "unknown deployment")
-
         key = self.idempotency_key()
         if key is None:
             return
@@ -310,6 +303,19 @@ def freezes_post(self, query=None):
             return self.send_json(replay[0], replay[1])
         if not self.check_day(day):
             return
+
+        state = load_state()
+        dep = _find_deployment(state, deployment_id)
+        if dep is None:
+            payload = {"error": {"code": "not_found", "message": "unknown deployment"}}
+            self.store_response(caller, key, path, body, 404, payload)
+            save_state()
+            return self.send_json(404, payload)
+        if caller["role"] == "team" and dep["team_id"] != caller["team_id"]:
+            payload = {"error": {"code": "not_found", "message": "unknown deployment"}}
+            self.store_response(caller, key, path, body, 404, payload)
+            save_state()
+            return self.send_json(404, payload)
 
         freeze = {"deployment_id": deployment_id, "from": from_, "until": until, "day": day}
         state.setdefault("freezes", []).append(freeze)
