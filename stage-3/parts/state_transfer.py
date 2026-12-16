@@ -1,17 +1,27 @@
-"""GET /_test/export and POST /_test/import — W6 (builder-a), §13 + stage-2 §Upgrades.
+"""GET /_test/export and POST /_test/import — stage 3 (builder-b, W5): also accepts a
+document exported by the stage-2 service. §13 + stage-2 §Upgrades + stage-3 §Upgrades.
 
 The export returns the service's own document: the teams, deployments, tokens and
 highest-accepted-day of the reset, every release, advisory, exposure, plan, yank and
-freeze, and the completed §12 responses. The format marker stays `exposure-stage-1`
-version 1, so a stage-1 export is accepted and normalized, and a stage-2 document is
-accepted as-is.
+freeze, and the completed §12 responses — plus `as_of_floor` (an integer) once a
+stage-1/stage-2 import has set it. The format marker stays `exposure-stage-1`
+version 1.
 
-Stage-1 documents (flat releases, records without ecosystems, no yanks/freezes) are
-normalized in memory — every package is `plain` — and imported as-is. A document with
-the wrong marker/version, or a shape that matches neither, is 422 validation_failed
-and changes nothing. A successful import returns 204 and the service behaves as the
-exporting one would have — completed §12 responses travel with the export and are
-repeated exactly as they were.
+Imports distinguish shape:
+- stage-1 document (flat releases, records without ecosystems, no yanks/freezes):
+  normalized in memory — every package is `plain`, releases get nested records with
+  `requires: []` — and imported as-is; `as_of_floor` is set to the document's
+  highest_day;
+- stage-2 document (nested releases `{ecosystem: {package: {version_text: day}}}`,
+  records with ecosystems, yanks, freezes): releases become nested records with
+  `requires: []`; every package keeps its ecosystem; `as_of_floor` is set to the
+  document's highest_day;
+- stage-3 document (stage-2 sections + `as_of_floor`): accepted as-is, validated.
+
+A document with the wrong marker/version, or a shape that matches none of these, is
+422 validation_failed and changes nothing. A successful import returns 204 and the
+service behaves as the exporting one would have — completed §12 responses travel
+with the export and are repeated exactly as they were.
 """
 from app import (route, load_state, save_state, LOCK, parse_ecosystem, parse_version,
                  is_package_name, is_id)
@@ -33,7 +43,12 @@ STAGE1_SECTIONS = (
 def test_export(self, query=None):
     with LOCK:
         state = load_state()
-        payload = {"format": FORMAT, "version": VERSION, "state": state}
+        # The export is the service's own document: materialize the floor
+        # default so a fresh service exports a stage-3 document it can re-import.
+        # (A copy, so the live state is never mutated.)
+        export_state = dict(state)
+        export_state.setdefault("as_of_floor", 0)
+        payload = {"format": FORMAT, "version": VERSION, "state": export_state}
         self.send_json(200, payload)
 
 
@@ -68,6 +83,8 @@ def _validate_document(data):
     if not isinstance(state, dict):
         return None
     keys = set(state)
+    if "as_of_floor" in keys:
+        return _validate_stage3(state, keys)
     if "yanks" in keys or "freezes" in keys:
         return _validate_stage2(state, keys)
     return _validate_stage1(state, keys)
@@ -304,8 +321,12 @@ def _validate_stage1(state, keys):
     if not _check_idempotency(state):
         return None
 
-    # normalize to stage-2: every package in plain
-    normalized_releases = {"plain": {pkg: dict(versions) for pkg, versions in releases.items()}}
+    # normalize to stage-3: every package in plain, nested release records
+    normalized_releases = {}
+    for pkg, versions in releases.items():
+        normalized_releases[pkg] = {text: {"day": day, "requires": []}
+                                     for text, day in versions.items()}
+    normalized_releases = {"plain": normalized_releases}
     normalized_advisories = {}
     for aid, rec in state["advisories"].items():
         new = dict(rec)
@@ -338,36 +359,15 @@ def _validate_stage1(state, keys):
         "exposures": normalized_exposures,
         "yanks": [],
         "freezes": [],
+        "as_of_floor": state["highest_day"],
     }
 
 
 # ---------- stage-2 ----------
 
-def _validate_stage2(state, keys):
-    """Stage-2 document: nested releases, records carrying ecosystems, yanks, freezes."""
-    if keys != set(STAGE2_SECTIONS):
-        return None
-    if not _check_common(state):
-        return None
-    # nested releases: {ecosystem: {package: {version_text: day}}}
-    releases = state["releases"]
-    if not isinstance(releases, dict):
-        return None
-    for eco, per_pkg in releases.items():
-        if parse_ecosystem(eco) is None:
-            return None
-        if not isinstance(per_pkg, dict):
-            return None
-        for pkg, versions in per_pkg.items():
-            if not is_package_name(pkg):
-                return None
-            if not isinstance(versions, dict):
-                return None
-            for text, day in versions.items():
-                if parse_version(text, eco) is None:
-                    return None
-                if isinstance(day, bool) or not isinstance(day, int) or day < 0:
-                    return None
+def _check_eco_layout(state):
+    """The stage-2/3 sections shared by both: deployments, advisories, plans,
+    exposures, yanks, freezes, idempotency."""
     # deployments
     for did, dep in state["deployments"].items():
         if not is_id(did) or dep.get("deployment_id") != did:
@@ -467,6 +467,111 @@ def _validate_stage2(state, keys):
             return None
         if f["from"] < f["day"]:
             return None
-    if not _check_idempotency(state):
+    return _check_idempotency(state)
+
+
+def _validate_stage2(state, keys):
+    """Stage-2 document: nested releases, records carrying ecosystems, yanks, freezes."""
+    if keys != set(STAGE2_SECTIONS):
+        return None
+    if not _check_common(state):
+        return None
+    releases = state["releases"]
+    if not isinstance(releases, dict):
+        return None
+    normalized_releases = {}
+    for eco, per_pkg in releases.items():
+        if parse_ecosystem(eco) is None:
+            return None
+        if not isinstance(per_pkg, dict):
+            return None
+        norm_eco = {}
+        for pkg, versions in per_pkg.items():
+            if not is_package_name(pkg):
+                return None
+            if not isinstance(versions, dict):
+                return None
+            norm_pkg = {}
+            for text, day in versions.items():
+                if parse_version(text, eco) is None:
+                    return None
+                if isinstance(day, bool) or not isinstance(day, int) or day < 0:
+                    return None
+                norm_pkg[text] = {"day": day, "requires": []}
+            norm_eco[pkg] = norm_pkg
+        normalized_releases[eco] = norm_eco
+    state["releases"] = normalized_releases
+    if _check_eco_layout(state) is None:
+        return None
+    # after a stage-1/stage-2 document import, as_of_floor = the imported
+    # document's highest_day (the floor is never lowered by anything but an import)
+    state["as_of_floor"] = state["highest_day"]
+    return state
+
+
+def _validate_stage3(state, keys):
+    """Stage-3 document: stage-2 sections + `as_of_floor`; releases are nested
+    records carrying requires, which are validated."""
+    if keys != set(STAGE2_SECTIONS) | {"as_of_floor"}:
+        return None
+    if not _check_common(state):
+        return None
+    floor = state.get("as_of_floor")
+    if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0 or floor > state["highest_day"]:
+        return None
+    releases = state["releases"]
+    if not isinstance(releases, dict):
+        return None
+    for eco, per_pkg in releases.items():
+        if parse_ecosystem(eco) is None:
+            return None
+        if not isinstance(per_pkg, dict):
+            return None
+        for pkg, versions in per_pkg.items():
+            if not is_package_name(pkg):
+                return None
+            if not isinstance(versions, dict):
+                return None
+            for text, rec in versions.items():
+                if parse_version(text, eco) is None:
+                    return None
+                if not isinstance(rec, dict) or set(rec) != {"day", "requires"}:
+                    return None
+                if isinstance(rec.get("day"), bool) or not isinstance(rec.get("day"), int) or rec.get("day") < 0:
+                    return None
+                if _check_requires(rec.get("requires"), eco, pkg) is None:
+                    return None
+    if _check_eco_layout(state) is None:
         return None
     return state
+
+
+def _check_requires(raw, ecosystem, own_package):
+    """-> the raw list or None (a 422 in the service's voice, here just a flag)."""
+    if not isinstance(raw, list) or len(raw) > 10:
+        return None
+    seen = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        if set(item) != {"package", "range"}:
+            return None
+        pkg = item.get("package")
+        if not is_package_name(pkg):
+            return None
+        if pkg == own_package:
+            return None
+        if pkg in seen:
+            return None
+        seen.add(pkg)
+        rng = item.get("range")
+        if not isinstance(rng, dict) or set(rng) != {"introduced", "fixed"}:
+            return None
+        intro, fixed = rng.get("introduced"), rng.get("fixed")
+        if intro is not None and (not isinstance(intro, str) or parse_version(intro, ecosystem) is None):
+            return None
+        if fixed is not None and (not isinstance(fixed, str) or parse_version(fixed, ecosystem) is None):
+            return None
+        if intro is not None and fixed is not None and not (parse_version(intro, ecosystem) < parse_version(fixed, ecosystem)):
+            return None
+    return raw

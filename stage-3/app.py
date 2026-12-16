@@ -45,6 +45,7 @@ def default_state():
         "exposures": [],                        # open exposures (§9): opened_day/fix_by never change
         "yanks": [],                            # list of {"ecosystem", "package", "version", "day"}
         "freezes": [],                          # list of {"deployment_id", "from", "until", "day"}
+        "as_of_floor": 0,                      # int >= 0: as_of floor after a document import (stage-3)
     }
 
 
