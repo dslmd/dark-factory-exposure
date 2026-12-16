@@ -1,0 +1,1060 @@
+{
+ "since": "2026-12-16 01:35",
+ "until": null,
+ "directory": "/Users/yuweisun/dark-factory/work",
+ "models": [
+  "inkling-2-mini-local"
+ ],
+ "first_call_utc": "2026-12-16T01:35:06.415000+00:00",
+ "last_call_utc": "2026-12-16T20:02:59.812000+00:00",
+ "total": {
+  "calls": 5011,
+  "input": 506302894,
+  "output": 1368879,
+  "reasoning": 2249766,
+  "cache_read": 0,
+  "model_seconds": 142913.0529999998
+ },
+ "sessions": [
+  {
+   "session": "ses_d8045ea06ffePwwdc340jkYFAl",
+   "title": "Stage 4 W2 W4 W6 items",
+   "calls": 280,
+   "input": 35589505,
+   "output": 99818,
+   "reasoning": 168172,
+   "cache_read": 0,
+   "model_seconds": 9492.547999999997
+  },
+  {
+   "session": "ses_d824651e5ffeBIyuiMMYSnl20f",
+   "title": "W5 plans.py handoff",
+   "calls": 140,
+   "input": 15589814,
+   "output": 79898,
+   "reasoning": 58137,
+   "cache_read": 0,
+   "model_seconds": 4145.031000000001
+  },
+  {
+   "session": "ses_d83749ac8ffeRIt6XvphRpViSK",
+   "title": "Exposure stage-1 plan handoff",
+   "calls": 137,
+   "input": 17223849,
+   "output": 66346,
+   "reasoning": 86289,
+   "cache_read": 0,
+   "model_seconds": 5513.440000000003
+  },
+  {
+   "session": "ses_d8374a697ffeP95Q5l6A6bAzko",
+   "title": "Exposure Stage 1 build",
+   "calls": 143,
+   "input": 16420890,
+   "output": 59310,
+   "reasoning": 86962,
+   "cache_read": 0,
+   "model_seconds": 6169.971999999998
+  },
+  {
+   "session": "ses_d81642e3bffe3VftD0befZqZE1",
+   "title": "Stage 3 plans spec handoff",
+   "calls": 121,
+   "input": 15966793,
+   "output": 52109,
+   "reasoning": 59298,
+   "cache_read": 0,
+   "model_seconds": 5912.2609999999995
+  },
+  {
+   "session": "ses_d81640dbeffeyHSv6gGYvAMaxD",
+   "title": "Stage 3 spec hand-off",
+   "calls": 122,
+   "input": 17236618,
+   "output": 49852,
+   "reasoning": 37204,
+   "cache_read": 0,
+   "model_seconds": 3532.977
+  },
+  {
+   "session": "ses_d82577b0bffeCcpUZD0C8OZ85A",
+   "title": "W1 stage-2 handoff verification",
+   "calls": 238,
+   "input": 29049637,
+   "output": 46400,
+   "reasoning": 74592,
+   "cache_read": 0,
+   "model_seconds": 4616.585999999998
+  },
+  {
+   "session": "ses_d8285140effeqKyYM4qeX0jycy",
+   "title": "Stage 2 exposure spec handoff",
+   "calls": 50,
+   "input": 5736243,
+   "output": 44837,
+   "reasoning": 34108,
+   "cache_read": 0,
+   "model_seconds": 2450.1689999999994
+  },
+  {
+   "session": "ses_d837490c7ffeSWqNOA6U0SZuRz",
+   "title": "Exposure stage 1 plan handoff",
+   "calls": 71,
+   "input": 7360224,
+   "output": 44469,
+   "reasoning": 63286,
+   "cache_read": 0,
+   "model_seconds": 7486.048999999998
+  },
+  {
+   "session": "ses_d7fdf741cffeHlwCn5eIkrEUQv",
+   "title": "Stage-4 W6 verification",
+   "calls": 190,
+   "input": 23312449,
+   "output": 43485,
+   "reasoning": 65161,
+   "cache_read": 0,
+   "model_seconds": 5119.160999999998
+  },
+  {
+   "session": "ses_d81638c01ffeAJRxQjLhzj1XCT",
+   "title": "Stage 3 dependencies spec",
+   "calls": 83,
+   "input": 10631178,
+   "output": 42387,
+   "reasoning": 61958,
+   "cache_read": 0,
+   "model_seconds": 5354.058999999999
+  },
+  {
+   "session": "ses_d7fe17fceffeoqMDJrUUitEvTH",
+   "title": "W2 blocked by W1 advisory gap",
+   "calls": 202,
+   "input": 23756605,
+   "output": 42209,
+   "reasoning": 58209,
+   "cache_read": 0,
+   "model_seconds": 4632.1590000000015
+  },
+  {
+   "session": "ses_d8044f1bcffeYKxk3SaS21GAKc",
+   "title": "Stage 4 T1 test suite",
+   "calls": 87,
+   "input": 10878625,
+   "output": 41603,
+   "reasoning": 76407,
+   "cache_read": 0,
+   "model_seconds": 3630.4369999999994
+  },
+  {
+   "session": "ses_d81e0d052ffezJDymZ5ukqYy5u",
+   "title": "Stage-2 polish: P2a and P3",
+   "calls": 190,
+   "input": 23831017,
+   "output": 37838,
+   "reasoning": 118428,
+   "cache_read": 0,
+   "model_seconds": 5179.720999999999
+  },
+  {
+   "session": "ses_d82edfc1dffe1iS5ZgEW1s8ne0",
+   "title": "Stage-1 P2 validation polish",
+   "calls": 112,
+   "input": 15616194,
+   "output": 32654,
+   "reasoning": 56202,
+   "cache_read": 0,
+   "model_seconds": 3642.1010000000006
+  },
+  {
+   "session": "ses_d825770c7ffeUuD486lXGIWqeQ",
+   "title": "W2 releases/advisories ecosystems",
+   "calls": 116,
+   "input": 12792589,
+   "output": 28945,
+   "reasoning": 44257,
+   "cache_read": 0,
+   "model_seconds": 2746.5009999999997
+  },
+  {
+   "session": "ses_d8047441cffeQamct4uMDDmZuB",
+   "title": "Stage-4 W1 and W3 builder tasks",
+   "calls": 56,
+   "input": 6387453,
+   "output": 28512,
+   "reasoning": 27561,
+   "cache_read": 0,
+   "model_seconds": 1908.3000000000002
+  },
+  {
+   "session": "ses_d82852816ffejz2NUKLSD5sNHI",
+   "title": "Stage 2 ecosystems spec handoff",
+   "calls": 76,
+   "input": 10040364,
+   "output": 28211,
+   "reasoning": 79110,
+   "cache_read": 0,
+   "model_seconds": 3417.7069999999994
+  },
+  {
+   "session": "ses_d80fc9686ffew0h1V4Ks7KMWa3",
+   "title": "Slow POST /plans in stage-3",
+   "calls": 102,
+   "input": 13988299,
+   "output": 26799,
+   "reasoning": 47496,
+   "cache_read": 0,
+   "model_seconds": 3436.8309999999997
+  },
+  {
+   "session": "ses_d806125bbffeaNFrHAu7La4lbU",
+   "title": "Stage 4 kickoff planning",
+   "calls": 46,
+   "input": 5669728,
+   "output": 24019,
+   "reasoning": 57710,
+   "cache_read": 0,
+   "model_seconds": 1975.3429999999998
+  },
+  {
+   "session": "ses_d7fd3451cffe3kzrXFHMhT0yIO",
+   "title": "Stage 4 W6 commit",
+   "calls": 152,
+   "input": 21193732,
+   "output": 20413,
+   "reasoning": 68254,
+   "cache_read": 0,
+   "model_seconds": 4351.237
+  },
+  {
+   "session": "ses_d81def71dffeEymt41SbS7zeql",
+   "title": "P2b yank/freeze mistakes robustness",
+   "calls": 49,
+   "input": 3956422,
+   "output": 19884,
+   "reasoning": 20952,
+   "cache_read": 0,
+   "model_seconds": 1564.8089999999995
+  },
+  {
+   "session": "ses_d829823deffeVHH0TWwPKKfFcz",
+   "title": "Stage 2: ecosystems and dashboard",
+   "calls": 54,
+   "input": 5742777,
+   "output": 18914,
+   "reasoning": 43543,
+   "cache_read": 0,
+   "model_seconds": 1446.353
+  },
+  {
+   "session": "ses_d821d5c25ffemCosutJojr0FKA",
+   "title": "Stage 2 W5 plans commit",
+   "calls": 118,
+   "input": 11301727,
+   "output": 16683,
+   "reasoning": 33186,
+   "cache_read": 0,
+   "model_seconds": 2295.8640000000005
+  },
+  {
+   "session": "ses_d82851e5cffeQOT505Le89Ama1",
+   "title": "Stage 2 ecosystems spec handoff",
+   "calls": 31,
+   "input": 2248016,
+   "output": 16655,
+   "reasoning": 15367,
+   "cache_read": 0,
+   "model_seconds": 1195.4390000000003
+  },
+  {
+   "session": "ses_d82ee068affeGl1GrYxueSMiuA",
+   "title": "P1 polish: example-exact tests",
+   "calls": 36,
+   "input": 3593598,
+   "output": 16178,
+   "reasoning": 26985,
+   "cache_read": 0,
+   "model_seconds": 1199.4750000000001
+  },
+  {
+   "session": "ses_d838105afffeVFUt1EYZLk0ldN",
+   "title": "Stage 1 exposure plan",
+   "calls": 43,
+   "input": 3380591,
+   "output": 14749,
+   "reasoning": 31708,
+   "cache_read": 0,
+   "model_seconds": 1044.292
+  },
+  {
+   "session": "ses_d829ec176ffeAcDV1cmjYsYTRD",
+   "title": "Stage 1 P3 sign-off",
+   "calls": 36,
+   "input": 2253129,
+   "output": 14093,
+   "reasoning": 12858,
+   "cache_read": 0,
+   "model_seconds": 569.5459999999999
+  },
+  {
+   "session": "ses_d817d135fffe3qXtKxO7ZUXdsx",
+   "title": "Stage 3 plan: dependencies and past",
+   "calls": 53,
+   "input": 7512005,
+   "output": 13965,
+   "reasoning": 66112,
+   "cache_read": 0,
+   "model_seconds": 2003.9559999999992
+  },
+  {
+   "session": "ses_d8114c3a5ffefg6h8ijPBQOpXe",
+   "title": "Stage-3 W2 AC14 verification",
+   "calls": 65,
+   "input": 4886740,
+   "output": 12866,
+   "reasoning": 7447,
+   "cache_read": 0,
+   "model_seconds": 788.6199999999998
+  },
+  {
+   "session": "ses_d81eaf316ffeJwPcKrXJwb6CHi",
+   "title": "Stage 2 polish plan additions",
+   "calls": 40,
+   "input": 3340535,
+   "output": 12471,
+   "reasoning": 24116,
+   "cache_read": 0,
+   "model_seconds": 836.3910000000002
+  },
+  {
+   "session": "ses_d7fe194b4ffesVI0UVgr7AnRHy",
+   "title": "W6 export/import handoff",
+   "calls": 60,
+   "input": 6111681,
+   "output": 12429,
+   "reasoning": 22490,
+   "cache_read": 0,
+   "model_seconds": 1707.1809999999996
+  },
+  {
+   "session": "ses_d832675bbffemvCacpBu9MHJeW",
+   "title": "Verify W3 releases and advisories",
+   "calls": 67,
+   "input": 5004987,
+   "output": 12324,
+   "reasoning": 11581,
+   "cache_read": 0,
+   "model_seconds": 1063.4699999999998
+  },
+  {
+   "session": "ses_d82f4cd03ffexI1W46d83wkU8S",
+   "title": "Add stage 1 polish items P1-P3",
+   "calls": 41,
+   "input": 2800182,
+   "output": 12087,
+   "reasoning": 10162,
+   "cache_read": 0,
+   "model_seconds": 570.4000000000001
+  },
+  {
+   "session": "ses_d80abf256ffetVnhdsDiGtBvWh",
+   "title": "P3 world_1.py loss improvement",
+   "calls": 80,
+   "input": 9580926,
+   "output": 11937,
+   "reasoning": 79283,
+   "cache_read": 0,
+   "model_seconds": 3913.218999999999
+  },
+  {
+   "session": "ses_d83397325ffeZHMFhiO7oypjxM",
+   "title": "Exposure stage-1 W2 tokens",
+   "calls": 89,
+   "input": 10185473,
+   "output": 11918,
+   "reasoning": 35894,
+   "cache_read": 0,
+   "model_seconds": 2305.32
+  },
+  {
+   "session": "ses_d810d5b42ffefpZ3bGB2iy3qHK",
+   "title": "Stage-3 W1 integration",
+   "calls": 83,
+   "input": 5971471,
+   "output": 11218,
+   "reasoning": 19244,
+   "cache_read": 0,
+   "model_seconds": 904.4370000000005
+  },
+  {
+   "session": "ses_d81e23e58ffe7zRrqw0w7rR4pI",
+   "title": "Stage-2 P1 example tests",
+   "calls": 41,
+   "input": 3717479,
+   "output": 11114,
+   "reasoning": 19107,
+   "cache_read": 0,
+   "model_seconds": 1122.904
+  },
+  {
+   "session": "ses_d8309e109ffezwvGogAK2x1Hh2",
+   "title": "Integrate Stage 1 W1 approval",
+   "calls": 90,
+   "input": 8016920,
+   "output": 11096,
+   "reasoning": 33987,
+   "cache_read": 0,
+   "model_seconds": 1247.3339999999996
+  },
+  {
+   "session": "ses_d810ca63affeUo7hgbx8ZcPNEl",
+   "title": "W2 AC14 empty as_of fix",
+   "calls": 41,
+   "input": 2974961,
+   "output": 9992,
+   "reasoning": 14307,
+   "cache_read": 0,
+   "model_seconds": 645.9989999999999
+  },
+  {
+   "session": "ses_d806e5788ffeNenkuORPY7AN6C",
+   "title": "Stage 3 polish complete",
+   "calls": 43,
+   "input": 3032943,
+   "output": 9712,
+   "reasoning": 25870,
+   "cache_read": 0,
+   "model_seconds": 809.896
+  },
+  {
+   "session": "ses_d80f7b2bdffe6RqyT7Vqr2NCq2",
+   "title": "Stage 3 polish P1/P2/P3 plan",
+   "calls": 34,
+   "input": 2048218,
+   "output": 7898,
+   "reasoning": 9996,
+   "cache_read": 0,
+   "model_seconds": 563.1339999999999
+  },
+  {
+   "session": "ses_d80f1ed2bffeR4ptnKmwA4MpaD",
+   "title": "Stage-3 polish P2 examples",
+   "calls": 37,
+   "input": 3303440,
+   "output": 7663,
+   "reasoning": 20424,
+   "cache_read": 0,
+   "model_seconds": 745.8209999999998
+  },
+  {
+   "session": "ses_d81828bf1ffeQWvugoSRxiWlLt",
+   "title": "Stage 2 merge sign-off",
+   "calls": 27,
+   "input": 1482913,
+   "output": 6968,
+   "reasoning": 10534,
+   "cache_read": 0,
+   "model_seconds": 381.676
+  },
+  {
+   "session": "ses_d80bc6b5bffemmHXHEPQrgeArb",
+   "title": "Re-record stage-3 baseline",
+   "calls": 40,
+   "input": 2335406,
+   "output": 6280,
+   "reasoning": 7266,
+   "cache_read": 0,
+   "model_seconds": 1194.6130000000003
+  },
+  {
+   "session": "ses_d80c99294ffeukw76yG8bRIRq2",
+   "title": "Stage-3 P2 example scenario handoff",
+   "calls": 24,
+   "input": 1576334,
+   "output": 6271,
+   "reasoning": 6000,
+   "cache_read": 0,
+   "model_seconds": 291.40999999999997
+  },
+  {
+   "session": "ses_d81d2364cffeGsm8j0XpfsWjD5",
+   "title": "Stage-2 P1 suite verification",
+   "calls": 40,
+   "input": 2672617,
+   "output": 6086,
+   "reasoning": 3608,
+   "cache_read": 0,
+   "model_seconds": 512.135
+  },
+  {
+   "session": "ses_d82b78b1dffeLZ1f2fC7u9SCqN",
+   "title": "P3 sample-quarter loss verify",
+   "calls": 42,
+   "input": 2517085,
+   "output": 5651,
+   "reasoning": 4085,
+   "cache_read": 0,
+   "model_seconds": 1538.658
+  },
+  {
+   "session": "ses_d8196eb20ffecorL30Fnx5Z8T4",
+   "title": "Verify P3 plans.py loss improvement",
+   "calls": 33,
+   "input": 1973060,
+   "output": 4882,
+   "reasoning": 5137,
+   "cache_read": 0,
+   "model_seconds": 1191.4709999999993
+  },
+  {
+   "session": "ses_d80d14bc4ffeDL3mnd3LSxZgAA",
+   "title": "P1 POST /plans 1 s hand-off",
+   "calls": 35,
+   "input": 2062158,
+   "output": 4799,
+   "reasoning": 3340,
+   "cache_read": 0,
+   "model_seconds": 1472.1400000000003
+  },
+  {
+   "session": "ses_d81530134ffeuE7l8KCoowCp3j",
+   "title": "Stage-3 W4 as_of summary",
+   "calls": 42,
+   "input": 2782734,
+   "output": 4600,
+   "reasoning": 11891,
+   "cache_read": 0,
+   "model_seconds": 924.2429999999998
+  },
+  {
+   "session": "ses_d8185db91ffeK46mg39OsSUjJT",
+   "title": "Stage-2 P3 commit",
+   "calls": 39,
+   "input": 2468578,
+   "output": 4543,
+   "reasoning": 6996,
+   "cache_read": 0,
+   "model_seconds": 294.257
+  },
+  {
+   "session": "ses_d7f90fc50ffev0I6OIx0ZiZU8c",
+   "title": "Stage 4 merge and close",
+   "calls": 25,
+   "input": 1266467,
+   "output": 4452,
+   "reasoning": 5805,
+   "cache_read": 0,
+   "model_seconds": 290.996
+  },
+  {
+   "session": "ses_d800f4bc0ffelnb1Of9gcDQBlL",
+   "title": "Stage-4 suite readiness verification",
+   "calls": 22,
+   "input": 1281235,
+   "output": 4133,
+   "reasoning": 8763,
+   "cache_read": 0,
+   "model_seconds": 510.57400000000007
+  },
+  {
+   "session": "ses_d80713bd9ffew98Uo9uuiRC1CC",
+   "title": "Stage-3 P3 polish dropped",
+   "calls": 25,
+   "input": 1685611,
+   "output": 3981,
+   "reasoning": 12920,
+   "cache_read": 0,
+   "model_seconds": 535.7520000000001
+  },
+  {
+   "session": "ses_d8245cf62ffe8fAKx8xHfcBlwb",
+   "title": "AC13 wren version test fix",
+   "calls": 27,
+   "input": 1208758,
+   "output": 3884,
+   "reasoning": 1868,
+   "cache_read": 0,
+   "model_seconds": 247.55800000000002
+  },
+  {
+   "session": "ses_d8382da75ffefpNqahu2oLxQXv",
+   "title": "Exposure track staged build",
+   "calls": 16,
+   "input": 647144,
+   "output": 3812,
+   "reasoning": 2506,
+   "cache_read": 0,
+   "model_seconds": 156.322
+  },
+  {
+   "session": "ses_d82dd59adffeK9ZhT5Fx9W2TxN",
+   "title": "Stage-1 P1 suite polish",
+   "calls": 22,
+   "input": 1239663,
+   "output": 3777,
+   "reasoning": 2524,
+   "cache_read": 0,
+   "model_seconds": 259.33299999999997
+  },
+  {
+   "session": "ses_d82347802ffehXoRhwZXrkcH8l",
+   "title": "Stage 2 W2 ecosystem plumbing commit",
+   "calls": 29,
+   "input": 1498979,
+   "output": 3465,
+   "reasoning": 5869,
+   "cache_read": 0,
+   "model_seconds": 465.4549999999999
+  },
+  {
+   "session": "ses_d813b5cb6ffeiWyxf4Xv2Z8bps",
+   "title": "Verify stage-3 W2 exposures",
+   "calls": 26,
+   "input": 1436820,
+   "output": 3422,
+   "reasoning": 7180,
+   "cache_read": 0,
+   "model_seconds": 532.744
+  },
+  {
+   "session": "ses_d82f969c6ffe7h9nOW2lcQRPd1",
+   "title": "Exposure stage 1 merged, stage 2 next",
+   "calls": 23,
+   "input": 1214070,
+   "output": 3112,
+   "reasoning": 5916,
+   "cache_read": 0,
+   "model_seconds": 228.51400000000004
+  },
+  {
+   "session": "ses_d82a0c398ffeL7sQsLGnwC7IYQ",
+   "title": "Integrate stage-1 polish P1\u2013P3",
+   "calls": 31,
+   "input": 1494290,
+   "output": 3008,
+   "reasoning": 4442,
+   "cache_read": 0,
+   "model_seconds": 193.496
+  },
+  {
+   "session": "ses_d81eddbbbffekV0y9vGdHt0DEV",
+   "title": "Stage 2 baseline loss numbers",
+   "calls": 17,
+   "input": 978007,
+   "output": 2923,
+   "reasoning": 5033,
+   "cache_read": 0,
+   "model_seconds": 230.0
+  },
+  {
+   "session": "ses_d80722d8effeZWT5IwIpqHKgOH",
+   "title": "P3 world_1.py loss dropped",
+   "calls": 15,
+   "input": 783117,
+   "output": 2849,
+   "reasoning": 2365,
+   "cache_read": 0,
+   "model_seconds": 192.992
+  },
+  {
+   "session": "ses_d802cb5d2ffeK2xIsMiI1gRWw0",
+   "title": "Stage 4 W1 amendments verification",
+   "calls": 21,
+   "input": 1101571,
+   "output": 2789,
+   "reasoning": 5663,
+   "cache_read": 0,
+   "model_seconds": 384.504
+  },
+  {
+   "session": "ses_d81cef02affe1sxtUYA22UcHoP",
+   "title": "Stage-2 P1 approval integration",
+   "calls": 23,
+   "input": 1453448,
+   "output": 2725,
+   "reasoning": 8345,
+   "cache_read": 0,
+   "model_seconds": 527.764
+  },
+  {
+   "session": "ses_d821ffe31ffet0QyayMv95mmP1",
+   "title": "AC13/AC14 plan-upgrade test fix",
+   "calls": 18,
+   "input": 763574,
+   "output": 2615,
+   "reasoning": 868,
+   "cache_read": 0,
+   "model_seconds": 139.909
+  },
+  {
+   "session": "ses_d80fd0143ffeKEG4004e3IQixf",
+   "title": "Stage 3 merge and known gaps",
+   "calls": 19,
+   "input": 928383,
+   "output": 2594,
+   "reasoning": 8633,
+   "cache_read": 0,
+   "model_seconds": 442.798
+  },
+  {
+   "session": "ses_d82db1822ffemgCAKbmKEZV9Zn",
+   "title": "Stage-1 P1 verification merge",
+   "calls": 27,
+   "input": 1399099,
+   "output": 2360,
+   "reasoning": 3228,
+   "cache_read": 0,
+   "model_seconds": 197.777
+  },
+  {
+   "session": "ses_d8199b6f2ffeuUh9mqcVAYHtBY",
+   "title": "Stage-2 P3 sample-quarter loss",
+   "calls": 21,
+   "input": 1615937,
+   "output": 2306,
+   "reasoning": 14447,
+   "cache_read": 0,
+   "model_seconds": 632.58
+  },
+  {
+   "session": "ses_d81d2bccdffe6RJX116bhuUGCz",
+   "title": "Stage-2 polish P1 completion",
+   "calls": 20,
+   "input": 1219444,
+   "output": 2228,
+   "reasoning": 4042,
+   "cache_read": 0,
+   "model_seconds": 394.623
+  },
+  {
+   "session": "ses_d806bc416ffexTycHGTD0NJGKZ",
+   "title": "Stage 3 isolated check re-run",
+   "calls": 21,
+   "input": 983185,
+   "output": 2146,
+   "reasoning": 2901,
+   "cache_read": 0,
+   "model_seconds": 184.52900000000002
+  },
+  {
+   "session": "ses_d815230c1ffe6l7x7PLwWPRrR5",
+   "title": "Stage-3 W4 as_of verification",
+   "calls": 17,
+   "input": 656089,
+   "output": 2138,
+   "reasoning": 1336,
+   "cache_read": 0,
+   "model_seconds": 183.12500000000003
+  },
+  {
+   "session": "ses_d8009341bffeSfgAp6L23MtCIG",
+   "title": "Stage 4 W1 commit",
+   "calls": 16,
+   "input": 767519,
+   "output": 1861,
+   "reasoning": 4213,
+   "cache_read": 0,
+   "model_seconds": 216.76
+  },
+  {
+   "session": "ses_d80d247d2ffeZNvfub62I3In5F",
+   "title": "P1 POST /plans timing (#30)",
+   "calls": 15,
+   "input": 706622,
+   "output": 1793,
+   "reasoning": 1609,
+   "cache_read": 0,
+   "model_seconds": 182.37899999999996
+  },
+  {
+   "session": "ses_d81febf73ffeSsnHsPpXqYZEHZ",
+   "title": "Stage 2 close-out: ecosystems dashboard",
+   "calls": 16,
+   "input": 898959,
+   "output": 1581,
+   "reasoning": 6281,
+   "cache_read": 0,
+   "model_seconds": 194.37600000000003
+  },
+  {
+   "session": "ses_d7fa18761ffe4LXi3OC71tc0sD",
+   "title": "W2/W4/W6 verification handoff",
+   "calls": 17,
+   "input": 957276,
+   "output": 1562,
+   "reasoning": 6880,
+   "cache_read": 0,
+   "model_seconds": 392.92800000000005
+  },
+  {
+   "session": "ses_d80d030d1ffezJse245gTVJiHg",
+   "title": "Stage-3 P1 POST /plans fix",
+   "calls": 14,
+   "input": 786904,
+   "output": 1509,
+   "reasoning": 5227,
+   "cache_read": 0,
+   "model_seconds": 245.184
+  },
+  {
+   "session": "ses_d8350163affe3XUl04GZxjxZf7",
+   "title": "Stage 1 W1 verification",
+   "calls": 10,
+   "input": 393335,
+   "output": 1495,
+   "reasoning": 1904,
+   "cache_read": 0,
+   "model_seconds": 167.42499999999998
+  },
+  {
+   "session": "ses_d81151c64ffe33Pi6IRXT1Ti2f",
+   "title": "Stage-3 W3 plans handoff",
+   "calls": 14,
+   "input": 778436,
+   "output": 1444,
+   "reasoning": 4261,
+   "cache_read": 0,
+   "model_seconds": 353.30899999999997
+  },
+  {
+   "session": "ses_d83390638ffe4WU0Ty5gdiaCDN",
+   "title": "Verify W2 tokens endpoint",
+   "calls": 14,
+   "input": 564471,
+   "output": 1409,
+   "reasoning": 3536,
+   "cache_read": 0,
+   "model_seconds": 251.262
+  },
+  {
+   "session": "ses_d825889ceffeJ5cVgOGDtNBoe7",
+   "title": "Stage 2 W1 version helpers handoff",
+   "calls": 12,
+   "input": 521578,
+   "output": 1260,
+   "reasoning": 3420,
+   "cache_read": 0,
+   "model_seconds": 256.49999999999994
+  },
+  {
+   "session": "ses_d81633d77ffeM9JayrCir2k80b",
+   "title": "Stage 3 exposure spec",
+   "calls": 11,
+   "input": 467498,
+   "output": 1217,
+   "reasoning": 2167,
+   "cache_read": 0,
+   "model_seconds": 294.289
+  },
+  {
+   "session": "ses_d82df5e2affe9C7mobYUDZ5NXI",
+   "title": "Stage-1 P1 examples handoff",
+   "calls": 13,
+   "input": 620668,
+   "output": 1068,
+   "reasoning": 2575,
+   "cache_read": 0,
+   "model_seconds": 199.76200000000003
+  },
+  {
+   "session": "ses_d802e5753ffea1I1fBmHXn5bdo",
+   "title": "Stage 4 W1 revisions handoff",
+   "calls": 10,
+   "input": 436542,
+   "output": 1065,
+   "reasoning": 2025,
+   "cache_read": 0,
+   "model_seconds": 202.30900000000003
+  },
+  {
+   "session": "ses_d8351b5baffe488PTVo4jOZvhF",
+   "title": "Stage-1 exposure build W1 wait",
+   "calls": 9,
+   "input": 368674,
+   "output": 896,
+   "reasoning": 1779,
+   "cache_read": 0,
+   "model_seconds": 166.19
+  },
+  {
+   "session": "ses_d8373fb19ffe6flZSaPrk2hkBA",
+   "title": "Exposure stage 1 spec",
+   "calls": 11,
+   "input": 417508,
+   "output": 828,
+   "reasoning": 1268,
+   "cache_read": 0,
+   "model_seconds": 157.585
+  },
+  {
+   "session": "ses_d8224a4b5ffeUfSWz0lpm3Vsff",
+   "title": "Stage 2 W5 plans.py handoff",
+   "calls": 7,
+   "input": 312309,
+   "output": 813,
+   "reasoning": 2223,
+   "cache_read": 0,
+   "model_seconds": 149.48
+  },
+  {
+   "session": "ses_d7fafbfddffeUJzkp8Cr2FYgqY",
+   "title": "Stale W6 line in PLAN.md",
+   "calls": 5,
+   "input": 212451,
+   "output": 705,
+   "reasoning": 1211,
+   "cache_read": 0,
+   "model_seconds": 112.558
+  },
+  {
+   "session": "ses_d8265552dffe7ivnpLbl6Dsro9",
+   "title": "Stage 2 exposure plan handoff",
+   "calls": 5,
+   "input": 201053,
+   "output": 697,
+   "reasoning": 1494,
+   "cache_read": 0,
+   "model_seconds": 151.18
+  },
+  {
+   "session": "ses_d81632fa0ffeerZVEzfEWBRb1u",
+   "title": "Stage 3 spec for Exposure",
+   "calls": 9,
+   "input": 320424,
+   "output": 681,
+   "reasoning": 1412,
+   "cache_read": 0,
+   "model_seconds": 172.87500000000003
+  },
+  {
+   "session": "ses_d8264bbaaffe77pbICG4z0onAe",
+   "title": "Stage 2 suite handoff verification",
+   "calls": 7,
+   "input": 266505,
+   "output": 624,
+   "reasoning": 1060,
+   "cache_read": 0,
+   "model_seconds": 101.993
+  },
+  {
+   "session": "ses_d8373f0eaffe0kQNg0kEmj0wSQ",
+   "title": "Exposure stage-1 spec handoff",
+   "calls": 7,
+   "input": 247860,
+   "output": 601,
+   "reasoning": 391,
+   "cache_read": 0,
+   "model_seconds": 102.68200000000002
+  },
+  {
+   "session": "ses_d815ff70bffeSKSuqO23uwaurm",
+   "title": "Stage 3 plan handoff",
+   "calls": 6,
+   "input": 229013,
+   "output": 567,
+   "reasoning": 1398,
+   "cache_read": 0,
+   "model_seconds": 145.92499999999998
+  },
+  {
+   "session": "ses_d8274793dffeYnNEIWz64BRfJ7",
+   "title": "Builder B parked on W1",
+   "calls": 6,
+   "input": 245089,
+   "output": 557,
+   "reasoning": 784,
+   "cache_read": 0,
+   "model_seconds": 82.526
+  },
+  {
+   "session": "ses_d8287347cffeWTKibyi5IvVZ6s",
+   "title": "Stage-2 spec handoff",
+   "calls": 6,
+   "input": 216374,
+   "output": 548,
+   "reasoning": 689,
+   "cache_read": 0,
+   "model_seconds": 78.334
+  },
+  {
+   "session": "ses_d82872a75ffeqAoYRi0FNSsmob",
+   "title": "Stage 2 exposure build",
+   "calls": 7,
+   "input": 250754,
+   "output": 509,
+   "reasoning": 521,
+   "cache_read": 0,
+   "model_seconds": 72.66199999999999
+  },
+  {
+   "session": "ses_d8214b456ffeZ676N68rH77Rd4",
+   "title": "Stage 2 W6 state transfer",
+   "calls": 5,
+   "input": 183319,
+   "output": 505,
+   "reasoning": 541,
+   "cache_read": 0,
+   "model_seconds": 51.771
+  },
+  {
+   "session": "ses_d80aac05affeG6e1sKSSeSAm9j",
+   "title": "P3 hand-off: improve world_1.py loss",
+   "calls": 5,
+   "input": 198746,
+   "output": 493,
+   "reasoning": 825,
+   "cache_read": 0,
+   "model_seconds": 52.885999999999996
+  },
+  {
+   "session": "ses_d8048b248ffeGdULXGOjn3Bh0M",
+   "title": "Stage 4 exposure spec",
+   "calls": 5,
+   "input": 184872,
+   "output": 426,
+   "reasoning": 572,
+   "cache_read": 0,
+   "model_seconds": 72.56299999999999
+  },
+  {
+   "session": "ses_d800f39eaffeXzfu0jT3lDQjLj",
+   "title": "Stage 4 exposure build handoff",
+   "calls": 4,
+   "input": 137572,
+   "output": 416,
+   "reasoning": 839,
+   "cache_read": 0,
+   "model_seconds": 106.634
+  },
+  {
+   "session": "ses_d8048a6cdffeKwyqNlGwVY08rm",
+   "title": "Stage 4 spec handoff",
+   "calls": 5,
+   "input": 174605,
+   "output": 408,
+   "reasoning": 475,
+   "cache_read": 0,
+   "model_seconds": 65.083
+  },
+  {
+   "session": "ses_d823fb097ffefHgKZRlI97IjLZ",
+   "title": "Stage 2 exposure build handoff",
+   "calls": 5,
+   "input": 174555,
+   "output": 327,
+   "reasoning": 652,
+   "cache_read": 0,
+   "model_seconds": 77.50899999999999
+  },
+  {
+   "session": "ses_d82b881a5ffeeY8IgDs1aQKOxh",
+   "title": "P3 sample-quarter loss",
+   "calls": 3,
+   "input": 99600,
+   "output": 255,
+   "reasoning": 603,
+   "cache_read": 0,
+   "model_seconds": 47.736000000000004
+  }
+ ]
+}
