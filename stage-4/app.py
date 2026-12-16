@@ -46,6 +46,8 @@ def default_state():
         "yanks": [],                            # list of {"ecosystem", "package", "version", "day"}
         "freezes": [],                          # list of {"deployment_id", "from", "until", "day"}
         "as_of_floor": 0,                      # int >= 0: as_of floor after a document import (stage-3)
+        "seq": 0,                              # int: number of stored records (stage-4)
+        "acceptances": [],                     # list of {"deployment_id", "advisory_id", "from", "until", "seq"} (stage-4)
     }
 
 
@@ -82,6 +84,14 @@ def save_state():
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f)
     os.replace(tmp, STATE_FILE)
+
+
+def next_seq():
+    """Stage-4: a global acceptance counter, one increment per stored record.
+    Caller holds LOCK."""
+    state = load_state()
+    state["seq"] = state.get("seq", 0) + 1
+    return state["seq"]
 
 
 # ---------------------------------------------------------------- routing
@@ -486,6 +496,8 @@ def _fixture_state(data):
         "exposures": [],
         "yanks": [],
         "freezes": [],
+        "seq": 0,
+        "acceptances": [],
     }
 
 
