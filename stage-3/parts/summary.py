@@ -1,9 +1,46 @@
-"""GET /summary — W5 (builder-a), §11.
+"""GET /summary — stage 3 (builder-b, W4). §11 + stage-3 §Reading the past.
 
-Ops reads the fleet as of the highest accepted day: open_exposures, overdue,
-exploited_open and the risk (the sum of the weights of the open exposures).
+Ops reads the fleet as of the highest accepted day, or as of the day `as_of`
+names: the exposures open at the end of that day (opened_day <= as_of and
+closed_day is None or closed_day > as_of), the summary's `day` is `as_of`,
+and the counts and risk are worked out from those exposures with weights on
+that day (criticality on that day, exploited_day <= as_of, as_of > fix_by).
+`as_of` is an integer from 0 to the highest accepted day, at least the
+import floor (`as_of_floor`); anything else is 422 validation_failed.
 """
+import re
+from urllib.parse import urlsplit, parse_qs
+
 from app import route, load_state, LOCK
+
+
+def _raw_as_of(self):
+    """The raw as_of value from the query string, or None when as_of is absent.
+    parse_qs drops present-but-empty values, so presence is read from the raw
+    query (keep_blank_values=True): "" is returned for a present-but-empty as_of."""
+    try:
+        raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("as_of")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    return raw[0] if raw else ""
+
+
+def _parse_as_of(self, query, state):
+    """-> as_of int or None (no as_of given); sends 422 and returns False."""
+    raw = _raw_as_of(self)
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or re.fullmatch(r"[0-9]+", raw) is None:
+        self.fail(422, "validation_failed", "as_of must be a day (an integer >= 0)")
+        return False
+    day = int(raw)
+    floor = max(state.get("as_of_floor", 0), 0)
+    if day < floor or day > state["highest_day"]:
+        self.fail(422, "validation_failed", "as_of must be a day between %d and %d" % (floor, state["highest_day"]))
+        return False
+    return day
 
 
 @route("GET", "/summary")
@@ -18,7 +55,10 @@ def get_summary(self, query=None):
 
     with LOCK:
         state = load_state()
-        day = state["highest_day"]
+        as_of = _parse_as_of(self, query, state)
+        if as_of is False:
+            return
+        day = as_of if as_of is not None else state["highest_day"]
 
         open_exposures = 0
         overdue = 0
@@ -26,7 +66,11 @@ def get_summary(self, query=None):
         risk = 0
 
         for exp in state.get("exposures", []):
-            if exp.get("closed_day") is not None:
+            opened = exp.get("opened_day")
+            if opened is None or opened > day:
+                continue
+            closed = exp.get("closed_day")
+            if closed is not None and closed <= day:
                 continue
             dep = state["deployments"].get(exp["deployment_id"])
             adv = state["advisories"].get(exp["advisory_id"])
@@ -34,7 +78,8 @@ def get_summary(self, query=None):
                 continue
             open_exposures += 1
             exploited_day = adv.get("exploited_day")
-            if exploited_day is not None:
+            exploited = exploited_day is not None and exploited_day <= day
+            if exploited:
                 exploited_open += 1
             if day > exp["fix_by"]:
                 overdue += 1
@@ -44,7 +89,7 @@ def get_summary(self, query=None):
             crit = _criticality_on(dep, day)
             severity = adv.get("severity", 0)
             weight = crit * severity * factor
-            if exploited_day is not None and exploited_day <= day:
+            if exploited:
                 weight *= 10
             risk += weight
 

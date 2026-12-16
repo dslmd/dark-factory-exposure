@@ -1,18 +1,26 @@
 """POST /deployments/{id}/scans, GET /deployments/{id}, POST /deployments/{id}/changes,
-POST /freezes — stage 2: ecosystems. Spec §8/§9 / §Ecosystems / §Freezes.
+POST /freezes — stage 3 (builder-b, W4): as_of on GET /deployments/{id}.
+Spec §8 / §Ecosystems / §Freezes + stage-3 §Reading the past.
 
 Scans store packages sorted by ecosystem name, then package name (string compare),
 entries as written (ecosystem default plain). unknown_release is keyed on
 (ecosystem, package, same-version). Expiries every exposure open for the deployment
 via the advisory's (ecosystem, package). POST /freezes records a freeze of a
 deployment.
+
+GET /deployments/{id} accepts `as_of` (an integer from 0 to the highest accepted
+day, at least the import floor; anything else is 422 validation_failed) and shows
+the deployment as it stood at the end of that day: the criticality and windows it
+had then, what its latest scan up to that day reported, and that scan's `day` as
+`last_scan_day` (`null` when there was none).
 """
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from app import (
     route, load_state, save_state, LOCK,
     is_package_name, is_id, parse_version, parse_range, parse_ecosystem,
 )
+import re
 
 def _delta(severity):
     if severity >= 90:
@@ -41,16 +49,57 @@ def _pkg_sort_key(p):
     return (p["ecosystem"], p["package"])
 
 
+
+def _raw_as_of(self):
+    """The raw as_of value from the query string, or None when as_of is absent.
+    parse_qs drops present-but-empty values, so presence is read from the raw
+    query (keep_blank_values=True): "" is returned for a present-but-empty as_of."""
+    try:
+        raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("as_of")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    return raw[0] if raw else ""
+
 def deployment_json(dep):
-    packages = sorted(dep["packages"], key=_pkg_sort_key)
+    return deployment_json_for(dep, dep["criticality"], dep["windows"], dep["packages"], dep["last_scan_day"])
+
+
+def deployment_json_for(dep, criticality, windows, packages, last_scan_day):
+    packages = sorted(packages, key=_pkg_sort_key)
     return {
         "deployment_id": dep["deployment_id"],
         "team_id": dep["team_id"],
-        "criticality": dep["criticality"],
-        "windows": list(dep["windows"]),
+        "criticality": criticality,
+        "windows": list(windows),
         "packages": [{"ecosystem": p["ecosystem"], "package": p["package"], "version": p["version"]} for p in packages],
-        "last_scan_day": dep["last_scan_day"],
+        "last_scan_day": last_scan_day,
     }
+
+
+def _criticality_windows_on(dep, day):
+    """criticality and windows as they stood at the end of `day` (the base, then every
+    change with day <= as_of in day order)."""
+    crit = dep.get("base_criticality", dep.get("criticality", 3))
+    windows = dep.get("base_windows", dep.get("windows", []))
+    for ch in sorted(dep.get("changes", []), key=lambda c: c.get("day", 0)):
+        if ch.get("day", 0) > day:
+            break
+        if "criticality" in ch:
+            crit = ch["criticality"]
+        if "windows" in ch:
+            windows = ch["windows"]
+    return crit, list(windows)
+
+
+def _latest_scan_on(dep, day):
+    """The latest scan with day <= `day`, or None: {"day", "packages"}."""
+    best = None
+    for s in dep.get("scans", []):
+        if s.get("day", 0) <= day and (best is None or s.get("day", 0) >= best["day"]):
+            best = s
+    return best
 
 
 def _sync_exposures(state, dep, packages, day):
@@ -200,7 +249,26 @@ def deployment_get(self, deployment_id, query=None):
             return self.fail(404, "not_found", "unknown deployment")
         if caller["role"] == "team" and dep["team_id"] != caller["team_id"]:
             return self.fail(404, "not_found", "unknown deployment")
-        return self.send_json(200, {"deployment": deployment_json(dep)})
+
+        raw_as_of = _raw_as_of(self)
+        if raw_as_of is None:
+            return self.send_json(200, {"deployment": deployment_json(dep)})
+        if not isinstance(raw_as_of, str) or re.fullmatch(r"[0-9]+", raw_as_of) is None:
+            return self.fail(422, "validation_failed", "as_of must be a day (an integer >= 0)")
+        as_of = int(raw_as_of)
+        floor = max(state.get("as_of_floor", 0), 0)
+        if as_of < floor or as_of > state["highest_day"]:
+            return self.fail(422, "validation_failed", "as_of must be a day between %d and %d" % (floor, state["highest_day"]))
+
+        crit, windows = _criticality_windows_on(dep, as_of)
+        scan = _latest_scan_on(dep, as_of)
+        if scan is None:
+            last_scan_day = None
+            packages = []
+        else:
+            last_scan_day = scan["day"]
+            packages = scan["packages"]
+        return self.send_json(200, {"deployment": deployment_json_for(dep, crit, windows, packages, last_scan_day)})
 
 
 @route("POST", "/deployments/([A-Za-z0-9_.:-]{1,64})/changes")
