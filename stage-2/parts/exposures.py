@@ -1,11 +1,12 @@
-"""GET /exposures. Spec §9.
+"""GET /exposures — stage 2: ecosystems. Spec §9 / §Ecosystems.
 
 Open exposures, ordered by deployment_id then advisory_id. Team sees only its own
 deployments' exposures; ops sees all. Optional query params: deployment_id (only that
-deployment's; 404 unknown or another team's), limit (1-500, default 100; 422 out of range),
-after ("<deployment_id>/<advisory_id>"; 422 if not two ids joined by /).
+deployment's; 404 unknown or another team's), ecosystem (only that ecosystem; any other
+value is 422), limit (1-500, default 100; 422 out of range), after ("<deploy>/<advisory>";
+422 if not two ids joined by /).
 """
-from app import route, load_state, LOCK, is_id
+from app import route, load_state, LOCK, is_id, parse_ecosystem
 
 
 def _advisory_by_id(state, advisory_id):
@@ -17,6 +18,7 @@ def _exposure_json(e, state):
     return {
         "deployment_id": e["deployment_id"],
         "advisory_id": e["advisory_id"],
+        "ecosystem": e["ecosystem"],
         "package": e["package"],
         "version": e["version"],
         "opened_day": e["opened_day"],
@@ -34,6 +36,11 @@ def exposures_get(self, query=None):
             return self.fail(401, "unauthenticated")
         if caller["role"] not in ("team", "ops"):
             return self.fail(403, "forbidden")
+
+        raw_eco = query.get("ecosystem", [None])[0]
+        if raw_eco is not None:
+            if parse_ecosystem(raw_eco) is None:
+                return self.fail(422, "validation_failed", "ecosystem must be one of: plain, wren, heron, crane")
 
         state = load_state()
         state.setdefault("exposures", [])
@@ -67,6 +74,8 @@ def exposures_get(self, query=None):
         open_list = [e for e in state["exposures"] if e["closed_day"] is None]
         if raw_dep is not None:
             open_list = [e for e in open_list if e["deployment_id"] == raw_dep]
+        if raw_eco is not None:
+            open_list = [e for e in open_list if e["ecosystem"] == raw_eco]
         if caller["role"] == "team":
             open_list = [e for e in open_list if state["deployments"].get(e["deployment_id"], {}).get("team_id") == caller["team_id"]]
 

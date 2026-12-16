@@ -1,18 +1,18 @@
-"""POST /deployments/{id}/scans, GET /deployments/{id}, POST /deployments/{id}/changes. Spec §8/§9.
+"""POST /deployments/{id}/scans, GET /deployments/{id}, POST /deployments/{id}/changes,
+POST /freezes — stage 2: ecosystems. Spec §8/§9 / §Ecosystems / §Freezes.
 
-A scan replaces everything the deployment runs (empty list = runs nothing). A package
-listed twice is 422. A package and version not released is 409 unknown_release.
-A change carries day and at least one of criticality/windows; from its day on the
-deployment has the new values (record + changes history). Neither scans nor changes
-move an open exposure's fix-by day.
+Scans store packages sorted by ecosystem name, then package name (string compare),
+entries as written (ecosystem default plain). unknown_release is keyed on
+(ecosystem, package, same-version). Expiries every exposure open for the deployment
+via the advisory's (ecosystem, package). POST /freezes records a freeze of a
+deployment.
 """
 from urllib.parse import urlsplit
 
 from app import (
     route, load_state, save_state, LOCK,
-    is_package_name, parse_version, parse_range,
+    is_package_name, is_id, parse_version, parse_range, parse_ecosystem,
 )
-
 
 def _delta(severity):
     if severity >= 90:
@@ -37,14 +37,18 @@ def _find_deployment(state, deployment_id):
     return state["deployments"].get(deployment_id)
 
 
+def _pkg_sort_key(p):
+    return (p["ecosystem"], p["package"])
+
+
 def deployment_json(dep):
-    packages = sorted(dep["packages"], key=lambda p: p["package"])
+    packages = sorted(dep["packages"], key=_pkg_sort_key)
     return {
         "deployment_id": dep["deployment_id"],
         "team_id": dep["team_id"],
         "criticality": dep["criticality"],
         "windows": list(dep["windows"]),
-        "packages": [{"package": p["package"], "version": p["version"]} for p in packages],
+        "packages": [{"ecosystem": p["ecosystem"], "package": p["package"], "version": p["version"]} for p in packages],
         "last_scan_day": dep["last_scan_day"],
     }
 
@@ -57,16 +61,18 @@ def _sync_exposures(state, dep, packages, day):
         if e["deployment_id"] == dep["deployment_id"] and e["closed_day"] is None:
             exp_by_advisory[e["advisory_id"]] = e
 
-    new_versions = {p["package"]: p["version"] for p in packages}
+    new_versions = {}
+    for p in packages:
+        new_versions[(p["ecosystem"], p["package"])] = p
 
     for advisory in state["advisories"].values():
-        pkg = advisory["package"]
-        version = new_versions.get(pkg)
+        key = (advisory["ecosystem"], advisory["package"])
+        pkg = new_versions.get(key)
         hold = False
-        if version is not None:
-            version_t = parse_version(version)
+        if pkg is not None:
+            version_t = parse_version(pkg["version"], advisory["ecosystem"])
             for r in advisory["ranges"]:
-                rng = parse_range(r)
+                rng = parse_range(r, advisory["ecosystem"])
                 if rng is not None and _rng_covers(rng, version_t):
                     hold = True
                     break
@@ -77,14 +83,15 @@ def _sync_exposures(state, dep, packages, day):
                 state["exposures"].append({
                     "deployment_id": dep["deployment_id"],
                     "advisory_id": advisory["advisory_id"],
-                    "package": pkg,
-                    "version": version,
+                    "ecosystem": pkg["ecosystem"],
+                    "package": pkg["package"],
+                    "version": pkg["version"],
                     "opened_day": day,
                     "fix_by": day + delta,
                     "closed_day": None,
                 })
             else:
-                open_record["version"] = version
+                open_record["version"] = pkg["version"]
         else:
             if open_record is not None:
                 open_record["closed_day"] = day
@@ -96,16 +103,25 @@ def _validate_packages(raw):
     seen = set()
     out = []
     for p in raw:
-        if not isinstance(p, dict) or set(p) != {"package", "version"}:
+        if not isinstance(p, dict):
+            return None
+        if set(p) - {"ecosystem", "package", "version"}:
+            return None
+        if "package" not in p or "version" not in p:
+            return None
+        ecosystem = p.get("ecosystem", "plain")
+        if not isinstance(ecosystem, str) or parse_ecosystem(ecosystem) is None:
             return None
         if not is_package_name(p["package"]):
             return None
-        if parse_version(p["version"]) is None:
+        if parse_version(p["version"], ecosystem) is None:
             return None
-        if p["package"] in seen:
+        key = (ecosystem, p["package"])
+        if key in seen:
             return None
-        seen.add(p["package"])
-        out.append({"package": p["package"], "version": p["version"]})
+        seen.add(key)
+        out.append({"ecosystem": ecosystem, "package": p["package"], "version": p["version"]})
+    out.sort(key=_pkg_sort_key)
     return out
 
 
@@ -135,7 +151,7 @@ def scans_post(self, deployment_id, query=None):
             return self.fail(422, "validation_failed", "day must be an integer >= 0")
         packages = _validate_packages(body["packages"])
         if packages is None:
-            return self.fail(422, "validation_failed", "bad packages list (duplicate package or malformed entry)")
+            return self.fail(422, "validation_failed", "bad packages list (duplicate or malformed entry)")
 
         key = self.idempotency_key()
         if key is None:
@@ -149,7 +165,10 @@ def scans_post(self, deployment_id, query=None):
             return
 
         for p in packages:
-            if p["version"] not in state["releases"].get(p["package"], {}):
+            released = state["releases"].get(p["ecosystem"], {}).get(p["package"], {})
+            same = [t for t in released
+                    if parse_version(t, p["ecosystem"]) == parse_version(p["version"], p["ecosystem"])]
+            if not same:
                 payload = {"error": {"code": "unknown_release", "message": "package and version not released"}}
                 self.store_response(caller, key, path, body, 409, payload)
                 save_state()
@@ -245,3 +264,57 @@ def changes_post(self, deployment_id, query=None):
         self.set_highest_day(day)
         save_state()
         return self.send_json(200, payload)
+
+
+@route("POST", "/freezes")
+def freezes_post(self, query=None):
+    path = urlsplit(self.path).path
+    with LOCK:
+        caller = self.caller()
+        if caller is None:
+            return self.fail(401, "unauthenticated")
+        if caller["role"] not in ("team", "ops"):
+            return self.fail(403, "forbidden")
+
+        body = self.body_json()
+        if body is None:
+            return
+        if set(body) != {"deployment_id", "from", "until", "day"}:
+            return self.fail(422, "validation_failed", "body must carry exactly: deployment_id, from, until, day")
+
+        deployment_id, from_, until, day = body["deployment_id"], body["from"], body["until"], body["day"]
+        if not is_id(deployment_id):
+            return self.fail(422, "validation_failed", "bad deployment_id")
+        for value, label in ((from_, "from"), (until, "until"), (day, "day")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                return self.fail(422, "validation_failed", f"{label} must be an integer >= 0")
+        if from_ < day:
+            return self.fail(422, "validation_failed", "from must be >= day")
+        if until < from_:
+            return self.fail(422, "validation_failed", "until must be >= from")
+
+        state = load_state()
+        dep = _find_deployment(state, deployment_id)
+        if dep is None:
+            return self.fail(404, "not_found", "unknown deployment")
+        if caller["role"] == "team" and dep["team_id"] != caller["team_id"]:
+            return self.fail(404, "not_found", "unknown deployment")
+
+        key = self.idempotency_key()
+        if key is None:
+            return
+        replay = self.replay_or_fresh(caller, key, path, body)
+        if replay is not None:
+            if replay == ("stop",):
+                return
+            return self.send_json(replay[0], replay[1])
+        if not self.check_day(day):
+            return
+
+        freeze = {"deployment_id": deployment_id, "from": from_, "until": until, "day": day}
+        state.setdefault("freezes", []).append(freeze)
+        payload = {"freeze": freeze}
+        self.store_response(caller, key, path, body, 201, payload)
+        self.set_highest_day(day)
+        save_state()
+        return self.send_json(201, payload)
