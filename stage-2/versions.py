@@ -35,9 +35,12 @@ def parse_ecosystem(text):
 
 
 def _is_number(text):
+    # A number is a non-negative integer written in decimal: ASCII 0-9 only, at
+    # most 9 digits, no leading zero (`0` itself allowed). str.isdigit() would
+    # accept Unicode digit characters that int() also parses ("٣" -> 3); reject them.
     if not isinstance(text, str) or len(text) < 1 or len(text) > 9:
         return None
-    if not text.isdigit():
+    if not re.fullmatch(r"[0-9]+", text):
         return None
     if len(text) > 1 and text.startswith("0"):
         return None
