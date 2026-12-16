@@ -1,32 +1,44 @@
-"""POST /plans — W5 (builder-a), §10 + §14 policy, stage-2 §Plans / §Yanked releases /
-§Freezes / §A starting policy.
+"""POST /plans — stage 3 (builder-a, W3), §10 + §14 policy with the stage-3 change,
+stage-3 §Plans (rule 3 third sentence + rule 4 replacement) / §A starting policy.
 
-Ops asks for a patch plan for a day with maintenance time. The plan follows rules 3 and 4
-of §1, counting slots:
-- wren/heron/crane upgrades of one package to the same version take one slot together,
-  on however many deployments; each plain upgrade takes a slot of its own;
-- at most one upgrade per deployment and package;
-- only deployments whose windows include the plan's day, and none frozen on the plan's day
-  (whatever its windows);
-- only released versions newer than the one the deployment runs, outside every range of
-  the exposure's advisory, that are not yanked;
-- the version the plan writes is the release as it was released (the released text).
+Ops asks for a patch plan for a day with maintenance time. Rules 3 and 4 of §1 count
+slots: upgrades of one wren, heron or crane package to the same version take one slot
+together, on however many deployments; each plain upgrade takes a slot of its own.
+At most one upgrade per deployment and package. Only deployments whose windows include
+the plan's day, and none frozen on the plan's day (whatever their windows). Only
+released versions newer than the one the deployment runs, outside every range of the
+exposure's advisory, that are not yanked. A plan upgrades only deployments, packages
+the deployment runs, and to a released version newer than the one it runs.
 
-Open exposures are grouped by (deployment, ecosystem, package), since one upgrade covers
-all the exposures of a deployment for a package. The group takes the released version
-that closes the most weight of its open exposures (ties go to the oldest such version);
-groups are taken in saved-weight order (ties: lower deployment_id, then lower ecosystem,
-then lower package). A group whose version would take the plan past `slots` slots is
-passed over, and the walk goes on to the end of the list — so the plan is never fuller
-than `slots` slots, and only takes fewer when nothing allowed by 3 would close an open
+Stage-3 rule 3 gains its third sentence: after a deployment's upgrades in a plan are
+carried out together, every requirement of an upgraded package holds, and so does
+every requirement on an upgraded package (deps.requires_hold). Rule 4 is replaced: a
+plan's upgrades take fewer than slots slots only when no set of upgrades of one
+deployment, which rule 3 allows to be added to the plan together, would close an open
 exposure.
+
+Starting policy (stage-3 §A starting policy): the walk takes the oldest released,
+non-yanked, version newer than the one the deployment runs that closes the exposure
+and rule 3 allows; an exposure that no such version closes is passed over. When the
+walk adds an upgrade, walk the list again; when a walk adds nothing, take the first
+exposure on the list that a set of upgrades of its deployment — rule 3 allowed to be
+added to the plan together (the whole plan, existing plus the set, applied together:
+rule 3 satisfied and the plan within slots, every set member at most once per
+deployment and package) — would close; add such a set with the fewest upgrades (ties:
+the set whose upgrade of the exposure's package is the oldest version; order inside
+the set: the exposure's package first, then the other packages in package order), then
+walk again. Stop when there is none.
 
 §12 idempotency. One plan per day (409 already_planned).
 """
+import itertools
 from urllib.parse import urlsplit
 
 from app import (route, parse_version, parse_range, is_package_name, is_id,
                  load_state, save_state, LOCK)
+from parts import deps
+
+NON_PLAIN = ("wren", "heron", "crane")
 
 
 @route("POST", "/plans")
@@ -186,102 +198,269 @@ def _outside_every_range(v, ranges):
     return True
 
 
-def _best_target(state, day, group, current_key, yanked_keys):
-    """The released version (as text) that closes the most weight of the exposures in
-    `group`; ties go to the oldest such version. Returns (saved, text, key); (0, None,
-    None) when no released version closes any of them."""
-    eco, pkg = group["eco"], group["pkg"]
-    best_saved, best_text, best_key = 0, None, None
-    for text, _day in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
+def _candidate_versions(state, exp, yanked):
+    """Released (text, key) pairs for (ecosystem, package) newer than the deployment's
+    running version, not yanked, that close the exposure. Ascending by version."""
+    eco, pkg = exp["ecosystem"], exp["package"]
+    dep = state["deployments"].get(exp["deployment_id"])
+    if dep is None:
+        return [], None, None
+    runs = {(p["ecosystem"], p["package"]): p["version"] for p in dep.get("packages", [])}
+    current_text = runs.get((eco, pkg))
+    if current_text is None or current_text != exp["version"]:
+        return [], None, None
+    adv = state["advisories"].get(exp["advisory_id"])
+    if adv is None or adv.get("ecosystem") != eco:
+        return [], None, None
+    rngs = _adv_ranges(adv)
+    if rngs is None:
+        return [], None, None
+    current_key = parse_version(current_text, eco)
+    if current_key is None:
+        return [], None, None
+    out = []
+    for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
         v = parse_version(text, eco)
         if v is None or v <= current_key:
             continue
-        if (eco, pkg, v) in yanked_keys:
+        if (eco, pkg, v) in yanked:
             continue
-        saved = 0
-        for exp, rngs in group["exposures"]:
-            if _outside_every_range(v, rngs):
-                saved += _weight(state, exp, day)
-        if saved <= 0:
+        if _outside_every_range(v, rngs):
+            out.append((v, text))
+    out.sort(key=lambda x: x[0])
+    return out, current_text, current_key
+
+
+def _all_released_versions(state, eco, pkg, current_key, yanked):
+    """Released (text, key) pairs of (eco, pkg) newer than `current_key`, not yanked.
+    Ascending by version."""
+    out = []
+    for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
+        v = parse_version(text, eco)
+        if v is None or v <= current_key:
             continue
-        if saved > best_saved or (saved == best_saved and (best_key is None or v < best_key)):
-            best_saved, best_text, best_key = saved, text, v
-    return best_saved, best_text, best_key
+        if (eco, pkg, v) in yanked:
+            continue
+        out.append((v, text))
+    out.sort(key=lambda x: x[0])
+    return out
 
 
 def _plan(state, day, slots):
-    """The W5 policy. Returns the upgrade list (in walk order)."""
-    yanked_keys = _yanked_keys(state, day)
-
-    # ---- group each open exposure on a deployment whose windows include the plan's day
-    # and which some released version newer than the one the deployment runs would close.
-    # One upgrade covers all the exposures of a deployment for a package, so the group
-    # — not the exposure — is the unit of planning.
-    groups = {}  # (deployment_id, ecosystem, package) -> {"exposures": [...], current_key, eco, pkg, dep_id}
-    for exp in state.get("exposures", []):
-        if exp.get("closed_day") is not None:
-            continue
-        dep = state["deployments"].get(exp["deployment_id"])
-        if dep is None:
-            continue
-        if _frozen_on(state, dep["deployment_id"], day):
-            continue  # whatever its windows
-        wins = _windows_on(dep, day)
-        if not wins or (day % 7) not in wins:
-            continue
-        eco, pkg = exp["ecosystem"], exp["package"]
-        runs = {(p["ecosystem"], p["package"]): p["version"] for p in dep.get("packages", [])}
-        current_text = runs.get((eco, pkg))
-        if current_text is None or current_text != exp["version"]:
-            continue  # exposure not consistent with the latest scan
-        adv = state["advisories"].get(exp["advisory_id"])
-        if adv is None or adv.get("ecosystem") != eco:
-            continue
-        rngs = _adv_ranges(adv)
-        if rngs is None:
-            continue
-        current_key = parse_version(current_text, eco)
-        if current_key is None:
-            continue
-        key = (dep["deployment_id"], eco, pkg)
-        group = groups.get(key)
-        if group is None:
-            group = {"exposures": [], "eco": eco, "pkg": pkg, "dep_id": dep["deployment_id"],
-                     "current_key": current_key}
-            groups[key] = group
-        group["exposures"].append((exp, rngs))
-
-    # ---- rank each group by the weight its upgrade would close, and take them in order:
-    # a group's version is the released text that closes the most weight (ties to the
-    # oldest such version). A group whose version would take the plan past `slots` slots
-    # is passed over, and the walk goes on to the end of the list.
-    ranked = []
-    for group in groups.values():
-        saved, text, _v = _best_target(state, day, group, group["current_key"], yanked_keys)
-        if saved <= 0:
-            continue
-        ranked.append((saved, group["dep_id"], group["eco"], group["pkg"], text))
-    ranked.sort(key=lambda x: (-x[0], x[1], x[2], x[3]))
+    """The stage-3 policy. Returns the upgrade list (in addition order)."""
+    yanked = _yanked_keys(state, day)
 
     upgrades = []
-    slot_keys = set()  # (ecosystem, package, version_key) already taken
+    slot_keys = set()   # (ecosystem, package, version_key) of shared upgrades already taken
     slots_used = 0
-    for saved, dep_id, eco, pkg, text in ranked:
-        v = parse_version(text, eco)
-        if eco == "plain":
-            cost = 1
-        else:
-            cost = 0 if (eco, pkg, v) in slot_keys else 1
-        if slots_used + cost > slots:
-            continue  # this version does not leave the plan within slots; next group
-        upgrades.append({
-            "deployment_id": dep_id,
-            "ecosystem": eco,
-            "package": pkg,
-            "version": text,
-        })
-        slots_used += cost
-        if eco != "plain":
-            slot_keys.add((eco, pkg, v))
 
-    return upgrades
+    # ---- exposure list: open, windows include the plan's day, not frozen, closable ----
+    def build_list():
+        ranked = []
+        for exp in state.get("exposures", []):
+            if exp.get("closed_day") is not None:
+                continue
+            dep = state["deployments"].get(exp["deployment_id"])
+            if dep is None:
+                continue
+            if _frozen_on(state, dep["deployment_id"], day):
+                continue  # whatever its windows
+            wins = _windows_on(dep, day)
+            if not wins or (day % 7) not in wins:
+                continue
+            eco, pkg = exp["ecosystem"], exp["package"]
+            runs = {(p["ecosystem"], p["package"]): p["version"] for p in dep.get("packages", [])}
+            current_text = runs.get((eco, pkg))
+            if current_text is None or current_text != exp["version"]:
+                continue  # exposure not consistent with the latest scan
+            adv = state["advisories"].get(exp["advisory_id"])
+            if adv is None or adv.get("ecosystem") != eco or adv.get("package") != pkg:
+                continue
+            rngs = _adv_ranges(adv)
+            if rngs is None:
+                continue
+            current_key = parse_version(current_text, eco)
+            if current_key is None:
+                continue
+            # some released, non-yanked version newer than the running one closes it?
+            if not any(_outside_every_range(v, rngs) for v, _t in
+                       _all_released_versions(state, eco, pkg, current_key, yanked)):
+                continue
+            ranked.append((_weight(state, exp, day), exp["deployment_id"], exp["advisory_id"], exp, rngs, dep, eco, pkg, current_text, current_key))
+        ranked.sort(key=lambda x: (-x[0], x[1], x[2]))
+        return ranked
+
+    def plan_upgrades_for(dep_id):
+        return [u for u in upgrades if u["deployment_id"] == dep_id]
+
+    def slot_cost_for(eco, pkg, text):
+        v = parse_version(text, eco)
+        return deps.slot_cost(eco, pkg, v, slot_keys)
+
+    def slots_used_after(candidate):
+        return slots_used + slot_cost_for(candidate["ecosystem"], candidate["package"], candidate["version"])
+
+    def fits_slots(candidate):
+        return slots_used_after(candidate) <= slots
+
+    def rule3_allows(dep_id, candidate_upgrades):
+        """rule 3 third sentence for the whole plan of one deployment (existing + the
+        candidate upgrades, carried out together)."""
+        dep = state["deployments"][dep_id]
+        if dep is None:
+            return False
+        carried = deps.carried_out(dep.get("packages", []), candidate_upgrades)
+        upgraded = {(u["ecosystem"], u["package"]) for u in candidate_upgrades}
+        return deps.requires_hold(state["releases"], carried, upgraded)
+
+    def record(candidate):
+        nonlocal slots_used
+        upgrades.append(candidate)
+        cost = slot_cost_for(candidate["ecosystem"], candidate["package"], candidate["version"])
+        slots_used += cost
+        if candidate["ecosystem"] != "plain":
+            slot_keys.add((candidate["ecosystem"], candidate["package"], parse_version(candidate["version"], candidate["ecosystem"])))
+
+    def candidate_upgrade(dep_id, eco, pkg, text):
+        return {"deployment_id": dep_id, "ecosystem": eco, "package": pkg, "version": text}
+
+    while True:
+        ranked = build_list()
+        added = False
+
+        # ---- the walk: for each exposure in rank order, add the oldest allowed
+        # version; restart the walk from the top whenever one is added. Exposures whose
+        # (deployment, package) already has an upgrade are skipped.
+        for weight, dep_id, advisory_id, exp, rngs, dep, eco, pkg, current_text, current_key in ranked:
+            if any(u["deployment_id"] == dep_id and u["ecosystem"] == eco and u["package"] == pkg for u in upgrades):
+                continue
+            cands, _ct, _ck = _candidate_versions(state, exp, yanked)
+            for v, text in cands:
+                cand = candidate_upgrade(dep_id, eco, pkg, text)
+                if not fits_slots(cand):
+                    continue
+                if not rule3_allows(dep_id, plan_upgrades_for(dep_id) + [cand]):
+                    continue
+                record(cand)
+                added = True
+                break
+            if added:
+                break  # walk the list again
+
+        if added:
+            continue
+
+        # ---- fallback: the first exposure on the list that a set of upgrades of its
+        # deployment (rule 3 allowed together, within slots, member packages at most
+        # once per deployment and package) would close. Minimal size; ties: the set whose
+        # version of the exposure's package is the oldest. Order inside the set: the
+        # exposure's package first, then the other packages in package order.
+        fallback = False
+        for weight, dep_id, advisory_id, exp, rngs, dep, eco, pkg, current_text, current_key in ranked:
+            if any(u["deployment_id"] == dep_id and u["ecosystem"] == eco and u["package"] == pkg for u in upgrades):
+                continue
+            set_upgrades = _best_set(state, day, slots, upgrades, slots_used, slot_keys,
+                                     yanked, exp, dep, eco, pkg, current_text, current_key)
+            if set_upgrades is None:
+                continue
+            for u in set_upgrades:
+                record(u)
+            fallback = True
+            break
+        if fallback:
+            continue
+
+        return upgrades
+
+
+def _best_set(state, day, slots, upgrades, slots_used, slot_keys, yanked,
+              exp, dep, eco, pkg, current_text, current_key):
+    """The fewest-upgrade set of one deployment whose application together closes the
+    exposure (rule 3 satisfied, within slots, at most one upgrade per deployment and
+    package), or None. The set's order: the exposure's package first, then the other
+    packages in package order. Tie-break: the smallest set; among equal-size sets, the
+    one whose upgrade of the exposure's package is the oldest version."""
+    dep_id = dep["deployment_id"]
+    running = list(dep.get("packages", []))
+    other = sorted(
+        [p for p in running
+         if (p["ecosystem"], p["package"]) != (eco, pkg)
+         and not any(u["deployment_id"] == dep_id and u["ecosystem"] == p["ecosystem"] and u["package"] == p["package"]
+                     for u in upgrades)],
+        key=lambda p: (p["ecosystem"], p["package"]),
+    )
+    other_cands = {}
+    for p in other:
+        p_key = parse_version(p["version"], p["ecosystem"])
+        if p_key is None:
+            continue
+        versions = _all_released_versions(state, p["ecosystem"], p["package"], p_key, yanked)
+        if versions:
+            other_cands[(p["ecosystem"], p["package"])] = versions
+
+    adv = state["advisories"].get(exp["advisory_id"])
+    rngs = _adv_ranges(adv) if adv else None
+    if rngs is None:
+        return None
+    cands = []
+    for text, _rec in state.get("releases", {}).get(eco, {}).get(pkg, {}).items():
+        v = parse_version(text, eco)
+        if v is None or v <= current_key:
+            continue
+        if (eco, pkg, v) in yanked:
+            continue
+        if not _outside_every_range(v, rngs):
+            continue
+        cands.append((v, text))
+    cands.sort(key=lambda x: x[0])
+    if not cands:
+        return None
+
+    existing = [u for u in upgrades if u["deployment_id"] == dep_id]
+
+    def slots_ok(set_upgrades):
+        total = slots_used
+        new_keys = set(slot_keys)
+        for u in set_upgrades:
+            v = parse_version(u["version"], u["ecosystem"])
+            if u["ecosystem"] == "plain":
+                total += 1
+            elif (u["ecosystem"], u["package"], v) not in new_keys:
+                total += 1
+                new_keys.add((u["ecosystem"], u["package"], v))
+        return total <= slots
+
+    def rule3_ok(set_upgrades):
+        full = existing + set_upgrades
+        carried = deps.carried_out(running, full)
+        upgraded = {(u["ecosystem"], u["package"]) for u in full}
+        return deps.requires_hold(state["releases"], carried, upgraded)
+
+    # Smallest set wins; ties: oldest exposure-package version. Ascend k, then
+    # ascend V, then combinations in package order, then ascending versions.
+    for k in range(0, len(other_cands) + 1):
+        if k == 0:
+            combos = [()]
+        else:
+            combos = list(itertools.combinations(list(other_cands.keys()), k))
+        for v, text in cands:
+            base = {"deployment_id": dep_id, "ecosystem": eco, "package": pkg, "version": text}
+            for combo in combos:
+                if not combo:
+                    sets = [[base]]
+                else:
+                    sets = []
+                    for version_combo in itertools.product(
+                            *[other_cands[key] for key in combo]):
+                        s = [base]
+                        for key, (vv, tt) in zip(combo, version_combo):
+                            s.append({"deployment_id": dep_id, "ecosystem": key[0],
+                                      "package": key[1], "version": tt})
+                        sets.append(s)
+                for set_upgrades in sets:
+                    if not slots_ok(set_upgrades):
+                        continue
+                    if not rule3_ok(set_upgrades):
+                        continue
+                    return set_upgrades
+    return None
