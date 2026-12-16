@@ -37,16 +37,15 @@ run time (stdlib only, dependencies vendored in the image).
 
 ## How it was checked
 
-- `harness/bin/df-check stage-4` → exit 0 (all groups PASS; AC32/AC1 manual) at
-  2026-12-16T19:32Z — evidence: `jobs/stage-4/evidence/20261216T193216Z-all.log`
-- Request's check command, isolated (offline container): `cd hack/starfield-buildathon-2026 && .venv/bin/python -m harness run --track exposure --repo /Users/yuweisun/dark-factory/hack/band-work/result --stage 4 --mode isolated --out /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-integrator-1`
-  → `stage 1: pass; stage 2: pass; stage 3: pass; stage 4: pass; highest contiguous stage: 4; claimed stage: 4 on the shipped checks` — evidence: `checks-exposure/s4-integrator-1/report.json`
+- `harness/bin/df-check stage-4` → exit 0 (all groups PASS; AC32/AC1 manual) — evidence:
+  `jobs/stage-4/evidence/20261216T195335Z-all.log` (final, with the W3 fix)
+- Request's check command, isolated (offline container): `cd hack/starfield-buildathon-2026 && .venv/bin/python -m harness run --track exposure --repo /Users/yuweisun/dark-factory/hack/band-work/result --stage 4 --mode isolated --out /Users/yuweisun/dark-factory/hack/band-work/checks-exposure/s4-integrator-3`
+  → `stage 1: pass; stage 2: pass; stage 3: pass; stage 4: pass; highest contiguous stage: 4; claimed stage: 4 on the shipped checks` — evidence: `checks-exposure/s4-integrator-3/report.json`
 
 ## Known gaps
 
 - The stage-3 import scan rule — a scan dated before the highest day the imported document
-  records → `409 stale_time` — is enforced in the scan gate as of the W3 fix (in-tree,
-  handed off 2026-12-16T19:45Z, pending Verifier re-verification). The harness run and the
-  full suite were green before that fix; the W3 fix re-runs are pending at [MERGED].
+  records → `409 stale_time` — is enforced in the scan gate (`parts/deployments.py`, the
+  W3 fix committed at 686b7a5; no suite group covers it beyond the hash+evidence record).
 - Held-quarters score NOT MEASURABLE — `harness/keys/exposure-held-quarters.jsonl.gz` absent
   (carried over from stage-2). No score is reported.
