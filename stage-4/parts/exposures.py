@@ -1,80 +1,34 @@
-"""GET /exposures — stage 3 (builder-b, W2): via + as_of. Spec §9 + stage-3.
+"""GET /exposures — stage 4 (builder-b, W2): moment-based reads over the core.
 
-Every exposure gains `via`: the top-level packages from which the exposure's
-package can be reached by following requirements between packages the deployment
-runs, including the package itself when it is top-level. Names in package order
-(sorted), no repeats, [] when unreachable — recomputed at read time from the
-deployment's running packages and the releases' requires.
+Keeps the stage-3 shape and parameters; gains `known` alongside `as_of`:
+`known` is a day from `as_of` up to the highest accepted day (at least
+`as_of_floor`), else 422 validation_failed, checked after limit, after,
+as_of and deployment_id; `known` without `as_of` is 422 validation_failed.
 
-GET /exposures gains `as_of`: the exposures open at the end of that day
-(opened_day <= as_of and closed_day is None or closed_day > as_of), with the
-`version` and `via` they had then (recomputed from the deployment's latest scan
-<= as_of); exploited = the advisory's exploited_day <= as_of; overdue = as_of >
-fix_by; every other query parameter applies as without as_of. as_of is an
-integer from 0 to the highest accepted day, at least as_of_floor (imported
-floor; default 0); anything else is 422 validation_failed, checked after limit
-and after.
+With `known`, the response shows day `as_of` as the service knew it at the
+end of day `known` — as if the only requests made were those it accepted
+before it first accepted a request with a day greater than `known`. Without
+`known`, the response shows the day `as_of` (or the highest accepted day) as
+the service knew it now — including what a late scan received afterwards
+says about it (no prefix filter). Every other query parameter applies as
+without `as_of`.
+
+Everything comes from the moment core (parts/exposures_core.py); the handler
+never recomputes.
 """
 import re
 from urllib.parse import urlsplit, parse_qs
 
 from app import route, load_state, LOCK, is_id, parse_ecosystem
-from parts import deps
+from parts import exposures_core
 
 
-def _advisory_by_id(state, advisory_id):
-    return state["advisories"].get(advisory_id)
-
-
-def _deployment_packages_on(dep, day):
-    """The packages the deployment ran at the end of `day` (latest scan <= day),
-    sorted by ecosystem then package (string compare)."""
-    best = None
-    for s in dep.get("scans", []):
-        if s.get("day", 0) <= day and (best is None or s.get("day", 0) >= best["day"]):
-            best = s
-    if best is None:
-        return []
-    return sorted(best["packages"], key=lambda p: (p["ecosystem"], p["package"]))
-
-
-def _exposure_json(e, state, dep, packages, day, as_of):
-    advisory = _advisory_by_id(state, e["advisory_id"])
-    eco = e["ecosystem"]
-    exp_pkg = e["package"]
-    # version as it stood then: the running version of the exposure's package
-    version = None
-    for p in packages:
-        if p["ecosystem"] == eco and p["package"] == exp_pkg:
-            version = p["version"]
-            break
-    if version is None:
-        # the exposure's package is not running on the deployment then —
-        # keep the exposure's own version (it is what the record shows)
-        version = e["version"]
-    via = deps.via(packages, state["releases"], eco, exp_pkg)
-    exploited_day = advisory.get("exploited_day") if advisory is not None else None
-    exploited = exploited_day is not None and exploited_day <= day
-    return {
-        "deployment_id": e["deployment_id"],
-        "advisory_id": e["advisory_id"],
-        "ecosystem": eco,
-        "package": exp_pkg,
-        "version": version,
-        "via": via,
-        "opened_day": e["opened_day"],
-        "fix_by": e["fix_by"],
-        "exploited": exploited,
-        "overdue": day > e["fix_by"],
-    }
-
-
-def _raw_as_of(self):
-    """The raw as_of value from the query string, or None when as_of is absent.
+def _raw_param(self, raw_name):
+    """The raw value from the query string, or None when the parameter is absent.
     parse_qs drops present-but-empty values, so presence is read from the raw
-    query (keep_blank_values=True): "" is returned for a present-but-empty as_of."""
+    query (keep_blank_values=True): "" is returned for a present-but-empty value."""
     try:
-        raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("as_of")
+        raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get(raw_name)
     except Exception:
         return None
     if raw is None:
@@ -82,17 +36,19 @@ def _raw_as_of(self):
     return raw[0] if raw else ""
 
 
-def _parse_as_of(self, query, state):
-    raw = _raw_as_of(self)
+def _parse_day_param(self, name, query, state, label="day"):
+    """-> (int value, is_present) ; sends 422 and returns False on failure.
+    Returns None when the parameter is absent."""
+    raw = _raw_param(self, name)
     if raw is None:
         return None
     if not isinstance(raw, str) or re.fullmatch(r"[0-9]+", raw) is None:
-        self.fail(422, "validation_failed", "as_of must be a day (an integer >= 0)")
+        self.fail(422, "validation_failed", f"{name} must be a day (an integer >= 0)")
         return False
     day = int(raw)
     floor = max(state.get("as_of_floor", 0), 0)
     if day < floor or day > state["highest_day"]:
-        self.fail(422, "validation_failed", "as_of must be a day between %d and %d" % (floor, state["highest_day"]))
+        self.fail(422, "validation_failed", f"{name} must be a day between {floor} and {state['highest_day']}")
         return False
     return day
 
@@ -112,7 +68,6 @@ def exposures_get(self, query=None):
                 return self.fail(422, "validation_failed", "ecosystem must be one of: plain, wren, heron, crane")
 
         state = load_state()
-        state.setdefault("exposures", [])
 
         raw_limit = query.get("limit", [None])[0]
         if raw_limit is None:
@@ -132,7 +87,7 @@ def exposures_get(self, query=None):
                 return self.fail(422, "validation_failed", "after must be <deployment_id>/<advisory_id>")
             after = (parts_list[0], parts_list[1])
 
-        as_of = _parse_as_of(self, query, state)
+        as_of = _parse_day_param(self, "as_of", query, state)
         if as_of is False:
             return
 
@@ -144,16 +99,18 @@ def exposures_get(self, query=None):
             if caller["role"] == "team" and dep["team_id"] != caller["team_id"]:
                 return self.fail(404, "not_found", "unknown deployment")
 
+        known = _parse_day_param(self, "known", query, state)
+        if known is False:
+            return
+        if known is not None:
+            if as_of is None:
+                return self.fail(422, "validation_failed", "known requires as_of")
+            if known < as_of:
+                return self.fail(422, "validation_failed", "known must be >= as_of")
+
         day = as_of if as_of is not None else state["highest_day"]
-        open_list = []
-        for e in state["exposures"]:
-            opened = e.get("opened_day")
-            if opened is None or opened > day:
-                continue
-            closed = e.get("closed_day")
-            if closed is not None and closed <= day:
-                continue
-            open_list.append(e)
+        open_list = exposures_core.open_exposures(state, day, known)
+
         if raw_dep is not None:
             open_list = [e for e in open_list if e["deployment_id"] == raw_dep]
         if raw_eco is not None:
@@ -180,15 +137,18 @@ def exposures_get(self, query=None):
             page = open_list[:limit]
             rest = open_list[limit:]
 
-        items = []
-        for e in page:
-            dep = state["deployments"].get(e["deployment_id"])
-            if dep is None:
-                continue
-            if as_of is None:
-                packages = sorted(dep.get("packages", []), key=lambda p: (p["ecosystem"], p["package"]))
-            else:
-                packages = _deployment_packages_on(dep, day)
-            items.append(_exposure_json(e, state, dep, packages, day, as_of))
+        items = [{
+            "deployment_id": e["deployment_id"],
+            "advisory_id": e["advisory_id"],
+            "ecosystem": e["ecosystem"],
+            "package": e["package"],
+            "version": e["version"],
+            "via": e["via"],
+            "opened_day": e["opened_day"],
+            "fix_by": e["fix_by"],
+            "exploited": e["exploited"],
+            "overdue": e["overdue"],
+            "accepted_until": e["accepted_until"],
+        } for e in page]
 
         return self.send_json(200, {"exposures": items, "has_more": bool(rest)})

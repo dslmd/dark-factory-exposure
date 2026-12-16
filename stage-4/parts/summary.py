@@ -1,25 +1,27 @@
-"""GET /summary — stage 3 (builder-b, W4). §11 + stage-3 §Reading the past.
+"""GET /summary — stage 4 (builder-b, W2): moment-based reads over the core.
 
-Ops reads the fleet as of the highest accepted day, or as of the day `as_of`
-names: the exposures open at the end of that day (opened_day <= as_of and
-closed_day is None or closed_day > as_of), the summary's `day` is `as_of`,
-and the counts and risk are worked out from those exposures with weights on
-that day (criticality on that day, exploited_day <= as_of, as_of > fix_by).
-`as_of` is an integer from 0 to the highest accepted day, at least the
-import floor (`as_of_floor`); anything else is 422 validation_failed.
+`day` = `as_of`. open_exposures counts the derived exposures open at the
+end of the day read; `overdue` counts those not accepted on the day read
+with the day read > fix_by; `exploited_open` counts those with
+exploited_day ≤ the day read (in the world the prefix describes); `risk`
+sums weight(...) on the day read (weight 0 on accepted days). `known` is
+validated as in GET /exposures (checked after as_of, after `after`/`limit`
+— here there is no after/limit): `as_of <= known <= highest accepted day`
+and `known` without `as_of` is 422 validation_failed.
 """
 import re
 from urllib.parse import urlsplit, parse_qs
 
 from app import route, load_state, LOCK
+from parts import exposures_core
 
 
-def _raw_as_of(self):
-    """The raw as_of value from the query string, or None when as_of is absent.
+def _raw_param(self, raw_name):
+    """The raw value from the query string, or None when the parameter is absent.
     parse_qs drops present-but-empty values, so presence is read from the raw
-    query (keep_blank_values=True): "" is returned for a present-but-empty as_of."""
+    query (keep_blank_values=True): "" is returned for a present-but-empty value."""
     try:
-        raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("as_of")
+        raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get(raw_name)
     except Exception:
         return None
     if raw is None:
@@ -27,18 +29,17 @@ def _raw_as_of(self):
     return raw[0] if raw else ""
 
 
-def _parse_as_of(self, query, state):
-    """-> as_of int or None (no as_of given); sends 422 and returns False."""
-    raw = _raw_as_of(self)
+def _parse_day_param(self, raw_name, state):
+    raw = _raw_param(self, raw_name)
     if raw is None:
         return None
     if not isinstance(raw, str) or re.fullmatch(r"[0-9]+", raw) is None:
-        self.fail(422, "validation_failed", "as_of must be a day (an integer >= 0)")
+        self.fail(422, "validation_failed", f"{raw_name} must be a day (an integer >= 0)")
         return False
     day = int(raw)
     floor = max(state.get("as_of_floor", 0), 0)
     if day < floor or day > state["highest_day"]:
-        self.fail(422, "validation_failed", "as_of must be a day between %d and %d" % (floor, state["highest_day"]))
+        self.fail(422, "validation_failed", f"{raw_name} must be a day between {floor} and {state['highest_day']}")
         return False
     return day
 
@@ -55,43 +56,32 @@ def get_summary(self, query=None):
 
     with LOCK:
         state = load_state()
-        as_of = _parse_as_of(self, query, state)
+        as_of = _parse_day_param(self, "as_of", state)
         if as_of is False:
             return
+        known = _parse_day_param(self, "known", state)
+        if known is False:
+            return
+        if known is not None:
+            if as_of is None:
+                return self.fail(422, "validation_failed", "known requires as_of")
+            if known < as_of:
+                return self.fail(422, "validation_failed", "known must be >= as_of")
+
         day = as_of if as_of is not None else state["highest_day"]
+        open_list = exposures_core.open_exposures(state, day, known)
 
         open_exposures = 0
         overdue = 0
         exploited_open = 0
         risk = 0
-
-        for exp in state.get("exposures", []):
-            opened = exp.get("opened_day")
-            if opened is None or opened > day:
-                continue
-            closed = exp.get("closed_day")
-            if closed is not None and closed <= day:
-                continue
-            dep = state["deployments"].get(exp["deployment_id"])
-            adv = state["advisories"].get(exp["advisory_id"])
-            if dep is None or adv is None:
-                continue
+        for exposure in open_list:
             open_exposures += 1
-            exploited_day = adv.get("exploited_day")
-            exploited = exploited_day is not None and exploited_day <= day
-            if exploited:
-                exploited_open += 1
-            if day > exp["fix_by"]:
+            if exposure.get("overdue"):
                 overdue += 1
-                factor = 5
-            else:
-                factor = 1
-            crit = _criticality_on(dep, day)
-            severity = adv.get("severity", 0)
-            weight = crit * severity * factor
-            if exploited:
-                weight *= 10
-            risk += weight
+            if exposure.get("exploited"):
+                exploited_open += 1
+            risk += exposures_core.weight(state, exposure, day, known)
 
         payload = {
             "day": day,
@@ -101,13 +91,3 @@ def get_summary(self, query=None):
             "risk": risk,
         }
         self.send_json(200, payload)
-
-
-def _criticality_on(dep, day):
-    crit = dep.get("base_criticality", dep.get("criticality", 3))
-    for ch in sorted(dep.get("changes", []), key=lambda c: c.get("day", 0)):
-        if ch.get("day", 0) > day:
-            break
-        if "criticality" in ch:
-            crit = ch["criticality"]
-    return crit
