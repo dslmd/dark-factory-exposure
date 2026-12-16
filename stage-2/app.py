@@ -38,11 +38,13 @@ def default_state():
         "deployments": {},                      # deployment_id -> record (§4/§8)
         "tokens": {},                           # token -> {"role", "team_id"}
         "held_ever": [],                        # every token ever granted (§5)
-        "releases": {},                         # package -> {version: day}
+        "releases": {},                         # ecosystem -> {package -> {version_text: day}}
         "advisories": {},                       # advisory_id -> record
         "plans": {},                            # day (as string) -> {"day", "slots", "upgrades"}
         "idempotency": {},                      # caller_identity -> {key: {path, body, status, payload}}
         "exposures": [],                        # open exposures (§9): opened_day/fix_by never change
+        "yanks": [],                            # list of {"ecosystem", "package", "version", "day"}
+        "freezes": [],                          # list of {"deployment_id", "from", "until", "day"}
     }
 
 
@@ -52,11 +54,17 @@ def _read_state_file():
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("state file is not an object")
-        return data
     except FileNotFoundError:
         return default_state()
     except (ValueError, OSError) as e:
         raise RuntimeError(f"state.json is unreadable: {e}") from e
+    # Backfill keys added by stage 2 (yanks/freezes) for a state written before they
+    # existed. Stage-2 state files always carry them; an import that predates them
+    # gets them as empty lists.
+    for key, default in default_state().items():
+        if key not in data:
+            data[key] = default
+    return data
 
 
 def load_state():
@@ -117,20 +125,10 @@ def load_parts(names):
 
 # ---------------------------------------------------------------- validation
 
-def parse_version(text):
-    """§3: MAJOR.MINOR.PATCH, 3 parts (<=9 digits each), no leading zero (0 allowed).
-    Returns the (maj, min, pat) tuple of ints, or None."""
-    if not isinstance(text, str):
-        return None
-    m = re.fullmatch(r"([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", text)
-    if not m:
-        return None
-    parts = []
-    for piece in m.groups():
-        if len(piece) > 1 and piece.startswith("0"):
-            return None
-        parts.append(int(piece))
-    return tuple(parts)
+from versions import (
+    ECOSYSTEMS, parse_ecosystem, parse_version, parse_range, range_contains,
+    MAX_VERSION_LEN,
+)  # stage-2 §Versions: per-ecosystem version machinery (re-exported for the parts)
 
 
 def is_package_name(text):
@@ -139,27 +137,6 @@ def is_package_name(text):
 
 def is_id(text):
     return isinstance(text, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", text) is not None
-
-
-def parse_range(value):
-    """§3: {"introduced": v|null, "fixed": v|null}; when both are versions, introduced < fixed.
-    Returns (introduced, fixed) (version tuples or None) or None."""
-    if not isinstance(value, dict):
-        return None
-    if set(value) != {"introduced", "fixed"}:
-        return None
-    intro_raw, fixed_raw = value["introduced"], value["fixed"]
-    if intro_raw is not None and parse_version(intro_raw) is None:
-        return None
-    if fixed_raw is not None and parse_version(fixed_raw) is None:
-        return None
-    if intro_raw is not None and fixed_raw is not None:
-        intro, fixed = parse_version(intro_raw), parse_version(fixed_raw)
-        if intro >= fixed:
-            return None
-    intro = parse_version(intro_raw) if intro_raw is not None else None
-    fixed = parse_version(fixed_raw) if fixed_raw is not None else None
-    return intro, fixed
 
 
 def compare_version(a, b):
@@ -506,6 +483,8 @@ def _fixture_state(data):
         "plans": {},
         "idempotency": {},
         "exposures": [],
+        "yanks": [],
+        "freezes": [],
     }
 
 
@@ -603,6 +582,8 @@ def main():
         "parts.plans",
         "parts.summary",
         "parts.state_transfer",
+        "parts.yanks",
+        "parts.dashboard",
     ])
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 

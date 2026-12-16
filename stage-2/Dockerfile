@@ -2,6 +2,7 @@
 FROM python:3.12-alpine
 WORKDIR /app
 COPY app.py ./
+COPY versions.py ./
 COPY parts/ ./parts/
 ENV PORT=8080
 EXPOSE 8080
