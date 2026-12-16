@@ -59,18 +59,13 @@ def post_plans(self, query=None):
             save_state()
             return
 
-        # ---- §14 starting policy: list candidate open exposures, rank by weight on this day
-        candidates = _candidates(state, day)
+        # ---- policy: for each deployment+package with open exposures, pick the released
+        # version that closes the most weight of those exposures; rank the packages by
+        # that saved weight (tie-break: lower deployment_id, then lower package).
         upgrades = []
-        for exp in candidates:
+        for saved, dep_id, pkg, target in _candidates(state, day):
             if len(upgrades) >= slots:
                 break
-            target = _upgrade_target(state, exp)
-            if target is None:
-                continue
-            dep_id, pkg = exp["deployment_id"], exp["package"]
-            if any(u["deployment_id"] == dep_id and u["package"] == pkg for u in upgrades):
-                continue
             upgrades.append({"deployment_id": dep_id, "package": pkg, "version": target})
 
         plan = {"day": day, "slots": slots, "upgrades": upgrades}
@@ -133,74 +128,81 @@ def _weight(state, exp, day):
     return weight
 
 
+def _outside_every_range(v, ranges):
+    """True when version `v` falls outside every range in `ranges` (parsed ranges)."""
+    for introduced, fixed in ranges:
+        inside = (introduced is None or v >= introduced) and (fixed is None or v < fixed)
+        if inside:
+            return False
+    return True
+
+
+def _version_key(s):
+    v = parse_version(s)
+    return v if v is not None else (0, 0, 0)
+
+
+def _best_target(state, exps, day):
+    """The released version newer than the current one that closes the most weight of
+    `exps` (the open exposures of one deployment+package); ties go to the oldest such
+    version. Returns (version, weight_saved) or (None, 0) when no released version
+    closes any of them."""
+    cur = parse_version(exps[0]["version"])
+    if cur is None:
+        return None, 0
+    pkg = exps[0]["package"]
+    best_version, best_saved = None, 0
+    for version_str in sorted(state.get("releases", {}).get(pkg, {}), key=_version_key):
+        v = parse_version(version_str)
+        if v is None or v <= cur:
+            continue
+        saved = 0
+        for exp in exps:
+            adv = state["advisories"].get(exp["advisory_id"])
+            if adv is None:
+                continue
+            ranges = []
+            for r in adv.get("ranges", []):
+                parsed = parse_range(r)
+                if parsed is None:
+                    ranges = None
+                    break
+                ranges.append(parsed)
+            if ranges is None:
+                continue
+            if _outside_every_range(v, ranges):
+                saved += _weight(state, exp, day)
+        if saved > best_saved:
+            best_saved, best_version = saved, version_str
+    return best_version, best_saved
+
+
 def _candidates(state, day):
-    """Open exposures on deployments whose windows include `day`, whose some released
-    version newer than the deployment runs would close; ranked §14 (weight desc, then
-    lower deployment_id, then lower advisory_id)."""
-    candidates = []
+    """One entry per open deployment+package with a closing version:
+    (weight_saved, deployment_id, package, target). Ranked by weight_saved descending,
+    then lower deployment_id, then lower package."""
+    groups = {}
     for exp in state.get("exposures", []):
         if exp.get("closed_day") is not None:
             continue
         dep = state["deployments"].get(exp["deployment_id"])
         if dep is None:
             continue
-        if dep.get("packages") is None:
-            continue
         wins = _windows_on(dep, day)
         if not wins or (day % 7) not in wins:
             continue
-        target = _upgrade_target(state, exp)
+        runs = {p["package"]: p["version"] for p in dep.get("packages", [])}
+        if runs.get(exp["package"]) != exp["version"]:
+            continue
+        if state["advisories"].get(exp["advisory_id"]) is None:
+            continue
+        groups.setdefault((exp["deployment_id"], exp["package"]), []).append(exp)
+
+    candidates = []
+    for (dep_id, pkg), exps in groups.items():
+        target, saved = _best_target(state, exps, day)
         if target is None:
             continue
-        candidates.append((_weight(state, exp, day), exp["deployment_id"], exp["advisory_id"], exp))
-    candidates.sort(key=lambda w: (-w[0], w[1], w[2]))
-    return [c[3] for c in candidates]
-
-
-def _upgrade_target(state, exp):
-    """The oldest (lowest) released version strictly newer than the deployment's current
-    version that lies outside every range of the advisory; or None (§10/§14)."""
-    dep = state["deployments"].get(exp["deployment_id"])
-    adv = state["advisories"].get(exp["advisory_id"])
-    if dep is None or adv is None:
-        return None
-    pkg, current_version = exp["package"], exp["version"]
-    cur = parse_version(current_version)
-    if cur is None:
-        return None
-    # confirm this package is one the deployment runs at that version
-    runs = {p["package"]: p["version"] for p in dep.get("packages", [])}
-    if runs.get(pkg) != current_version:
-        return None
-    ranges = []
-    for r in adv.get("ranges", []):
-        parsed = parse_range(r)
-        if parsed is None:
-            return None
-        ranges.append(parsed)
-    released = state.get("releases", {}).get(pkg, {})
-    best = None
-    for version_str in released:
-        v = parse_version(version_str)
-        if v is None or v <= cur:
-            continue
-        if any(_in_range(v, rng) for rng in ranges):
-            continue
-        if best is None or v < best:
-            best = v
-    if best is None:
-        return None
-    return _fmt_version(best)
-
-
-def _in_range(v, rng):
-    introduced, fixed = rng
-    if introduced is not None and v < introduced:
-        return False
-    if fixed is not None and v >= fixed:
-        return False
-    return True
-
-
-def _fmt_version(v):
-    return "%d.%d.%d" % (v[0], v[1], v[2])
+        candidates.append((saved, dep_id, pkg, target))
+    candidates.sort(key=lambda c: (-c[0], c[1], c[2]))
+    return candidates
