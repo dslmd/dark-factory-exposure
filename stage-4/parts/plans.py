@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 
 from app import (route, parse_version, parse_range, is_package_name, is_id,
                  load_state, save_state, LOCK)
-from parts import deps
+from parts import deps, exposures_core
 
 NON_PLAIN = ("wren", "heron", "crane")
 
@@ -137,6 +137,8 @@ def _windows_on(dep, day):
 
 
 def _weight(state, exp, day):
+    if exp.get("accepted_until") is not None:
+        return 0  # accepted on the plan's day (§Accepted risk)
     dep = state["deployments"].get(exp["deployment_id"])
     adv = state["advisories"].get(exp["advisory_id"])
     if dep is None or adv is None:
@@ -252,8 +254,10 @@ def _plan(state, day, slots):
     # ---- exposure list: open, windows include the plan's day, not frozen, closable ----
     def build_list():
         ranked = []
-        for exp in state.get("exposures", []):
-            if exp.get("closed_day") is not None:
+        for exp in exposures_core.open_exposures(state, day, None):
+            if exp.get("accepted_until") is not None:
+                continue  # accepted on the plan's day — left off the list
+            if exp.get("closed_day") is not None and exp["closed_day"] <= day:
                 continue
             dep = state["deployments"].get(exp["deployment_id"])
             if dep is None:
@@ -264,9 +268,10 @@ def _plan(state, day, slots):
             if not wins or (day % 7) not in wins:
                 continue
             eco, pkg = exp["ecosystem"], exp["package"]
-            runs = {(p["ecosystem"], p["package"]): p["version"] for p in dep.get("packages", [])}
-            current_text = runs.get((eco, pkg))
-            if current_text is None or current_text != exp["version"]:
+            # the derived exposure already carries the running version (the last scan at
+            # the end of the plan's day); open_exposures drops inconsistent exposures.
+            current_text = exp.get("version")
+            if current_text is None:
                 continue  # exposure not consistent with the latest scan
             adv = state["advisories"].get(exp["advisory_id"])
             if adv is None or adv.get("ecosystem") != eco or adv.get("package") != pkg:
@@ -295,13 +300,23 @@ def _plan(state, day, slots):
     def fits_slots(candidate):
         return slots_used + slot_cost_for(candidate["ecosystem"], candidate["package"], candidate["version"]) <= slots
 
+    def running_packages(dep, day):
+        """The running packages as of the end of the plan's day — the last scan in the
+        (day, seq) ordering, exactly what the deployment record derives."""
+        last = None
+        for scan in exposures_core.scan_timeline(dep, None):
+            if scan["day"] > day:
+                continue
+            last = scan
+        return [dict(p) for p in (last["packages"] if last is not None else [])]
+
     def rule3_allows(dep_id, candidate_upgrades):
         """rule 3 third sentence for the whole plan of one deployment (existing + the
         candidate upgrades, carried out together)."""
-        dep = state["deployments"][dep_id]
+        dep = state["deployments"].get(dep_id)
         if dep is None:
             return False
-        carried = deps.carried_out(dep.get("packages", []), candidate_upgrades)
+        carried = deps.carried_out(running_packages(dep, day), candidate_upgrades)
         upgraded = {(u["ecosystem"], u["package"]) for u in candidate_upgrades}
         return deps.requires_hold(state["releases"], carried, upgraded)
 
@@ -329,7 +344,7 @@ def _plan(state, day, slots):
         one whose upgrade of the exposure's package is the oldest version; then other members
         in package order with ascending versions."""
         dep_id = dep["deployment_id"]
-        running = list(dep.get("packages", []))
+        running = running_packages(dep, day)
 
         existing = [u for u in upgrades if u["deployment_id"] == dep_id]
         upgraded_pkgs = {(u["ecosystem"], u["package"]) for u in existing}
