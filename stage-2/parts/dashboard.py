@@ -39,8 +39,8 @@ PAGE = """<!DOCTYPE html>
   button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid #2b2b2b; background: #2b2b2b; color: #fdfcf8; cursor: pointer; }
   button:hover { background: #3d3d3d; }
   select { font: inherit; padding: 7px 9px; border: 1px solid #b9b3a6; border-radius: 6px; background: #fdfcf8; }
-  #dashboard-error { background: #fdecea; border: 1px solid #d9534f; color: #7a1f1f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
-  #dashboard-error[hidden] { display: none; }
+  [data-testid="dashboard-error"] { background: #fdecea; border: 1px solid #d9534f; color: #7a1f1f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
+  [data-testid="dashboard-error"][hidden] { display: none; }
   .summary-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
   .summary-card { background: #fff; border: 1px solid #e2ddd2; border-radius: 10px; padding: 12px 14px; }
   .summary-card .label { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: #6b6558; }
