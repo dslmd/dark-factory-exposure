@@ -1,0 +1,72 @@
+{
+  "revision": "e4e7ca4bee3d34f2527f881085aa481e4a04a65e",
+  "track": "exposure",
+  "stages": {
+    "1": "pass"
+  },
+  "highest_contiguous": 1,
+  "started_at": "2026-12-16T23:42:24.766004+00:00",
+  "finished_at": "2026-12-16T23:42:27.836317+00:00",
+  "schema_version": 2,
+  "run_id": "7fed30080e5543f89551f4dc5d136916",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "1cf6c8014529136faaf13d7338ca00ae81ae16df5b0d64e971c86230c047e119",
+  "suite_digests": {
+    "1": "1cf6c8014529136faaf13d7338ca00ae81ae16df5b0d64e971c86230c047e119"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 8,
+          "total": 8
+        }
+      }
+    }
+  },
+  "implementation_stage": "1",
+  "overshoot": null,
+  "claimed_stage": "1",
+  "share": 1.0,
+  "upgrade_sources": {
+    "2": {
+      "folder": "/Users/yuweisun/dark-factory/hack/band-work/clone-20261216-2342/stage-1",
+      "revision": "e4e7ca4bee3d34f2527f881085aa481e4a04a65e"
+    }
+  },
+  "probe": {
+    "suite": "2",
+    "status": "fail",
+    "checks": {
+      "collected": 12,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 0,
+          "total": 12
+        }
+      }
+    }
+  }
+}

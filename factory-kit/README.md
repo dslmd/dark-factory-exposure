@@ -8,18 +8,21 @@ Changes from the running copies: the model gateway's host name is replaced by
 `hackathon-package.sh` scans for by `PRIVATE_PATTERNS`. `opencode.example.json` keeps only
 the model this run used. Two scripts are renamed: `newmac-create-agents.sh` →
 `create-agents.sh`, and `newmac-spawn-cwd.sh` → `set-spawn-cwd.sh`. Nothing else is edited.
-Owner handles and agent ids in the scripts (`dslmd2001`, UUIDs) are ours; replace them with
-yours.
+The scripts expect to sit directly in `~/dark-factory` (they call each other there), with
+the workspace at `~/dark-factory/work`. Owner handles, agent ids and absolute paths in them
+(`dslmd2001`, UUIDs, `/Users/yuweisun/...`) are ours; replace them with yours. FACTORY.md,
+"Stand it up", lists where they are. The two renamed scripts still use their old names in
+comments and log file names.
 
 | Path | What it is |
 |---|---|
-| `work/` | The seats' shared workspace (cwd of every seat). Copy it to `<factory home>/work`. |
+| `work/` | The seats' shared workspace (cwd of every seat). Copy it to `~/dark-factory/work`. |
 | `work/AGENTS.md` | Workspace guide every seat reads (same file as `mandates/shared/AGENTS.md`). |
 | `work/harness/bin/` | Tools the seats call: `df-job`, `df-check`, `df-status`, `df-offline`, `df-look`, `df-bundle`, `web-check`. |
 | `work/harness/templates/` | SPEC, PLAN, TESTS, HANDOFF, REVIEW, README and check.sh templates that `df-job` copies. |
 | `work/harness/patterns/`, `examples/` | Reference material the rules point to. |
 | `work/opencode.example.json` | OpenCode model wiring; rename to `opencode.json`. |
-| `scripts/create-agents.sh` | Person-only: creates the eight seats and the team. It reads `mandates/<seat>.md` and `team-guidelines.md` from the folder it sits in, so copy `../mandates/*.md` and `../mandates/shared/team-guidelines.md` next to it first. |
+| `scripts/create-agents.sh` | Person-only: creates the eight seats and the team. It reads `~/dark-factory/mandates/<seat>.md` and `~/dark-factory/team-guidelines.md`, so copy `../mandates/*.md` and `../mandates/shared/team-guidelines.md` there first. |
 | `scripts/set-spawn-cwd.sh` | Person-only: points each seat's start folder at `work/`. |
 | `scripts/apply-team-guidelines.sh` | Person-only: re-creates the team with a new version of the rules. |
 | `scripts/hackathon-go.sh`, `new-room.sh` | Person-only: pre-flight checks, new room, dispatch, watchdog. |

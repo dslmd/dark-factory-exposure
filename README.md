@@ -31,14 +31,15 @@ How to read this repository:
   criteria), PLAN.md, HANDOFF.md (with sha256 of every handed-over file), REVIEW.md
   (Verifier's verdicts), Test Author's suite and the check logs; the agents' scratch
   folders are left out. `checks/run/` holds every harness report the seats ran during the
-  run; `checks/all-20261216-2330/` is the final fresh-clone `--all --mode isolated` run.
-- Git history: 44 commits. 42 were made during the run. The last two (`Submission: …`,
-  by dslmd) only add the files at the root, `factory-kit/` and `factory-run/`; they touch
-  no stage folder. The fresh-clone check in `factory-run/checks/all-20261216-2330/` ran on
-  the first of them, `7ec47eb`, whose stage folders are the same as the final commit's.
+  run; `checks/all-20261216-2330/` and `checks/all-20261216-2342/` are the fresh-clone
+  `--all --mode isolated` runs on the two submission commits.
+- Git history: 45 commits: the organizers' scaffold (before the run), 41 commits made
+  during the run (up to `dcb8f95`), and three after it. Those three (`Submission: …`, by
+  dslmd) only add the files at the root, `factory-kit/` and `factory-run/`; they touch no
+  stage folder, so every stage folder is exactly as the band left it at `dcb8f95`.
   The band's Integrator ran every commit under `stage-N/`. Item commits are authored by
   the seat that wrote the item (Builder A 21, Builder B 12), and all 33 carry
   `Reviewed-by: Verifier`. The 9 commits authored "Dark Factory" are Integrator's own
-  (stage copies and READMEs) plus the organizers' scaffold, committed
-  unchanged before the run started. Committer names vary (Dark Factory, Integrator,
+  (stage copies and READMEs) plus the organizers' scaffold, committed unchanged before the
+  run started. Committer names vary (Dark Factory, Integrator,
   integrator); for `d526945` Integrator set the committer to Builder A as well.
