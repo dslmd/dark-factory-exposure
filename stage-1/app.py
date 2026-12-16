@@ -13,7 +13,10 @@ import importlib
 import json
 import os
 import re
+import socket
 import threading
+import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -83,8 +86,14 @@ def route(method, pattern):
 
 def find(method, target):
     """-> (handler, path groups, query, status). status is 0 on match, 404/405 otherwise."""
-    url = urlsplit(target)
-    query = parse_qs(url.query)
+    try:
+        url = urlsplit(target)
+    except (ValueError, TypeError):
+        return None, (), {}, 404
+    try:
+        query = parse_qs(url.query)
+    except (ValueError, TypeError):
+        query = {}
     status = 404
     for m, pattern, handler in ROUTES:
         match = pattern.fullmatch(url.path)
@@ -159,39 +168,160 @@ def compare_version(a, b):
 
 # ---------------------------------------------------------------- handler
 
+# A declared body larger than this is rejected before a single byte is read (§4: a
+# malformed body is 422 validation_failed). Large enough for any export/import or reset
+# fixture the spec allows (§2: 20 teams, 300 deployments, 100 packages, 3,000 releases,
+# 600 advisories, 30 packages per deployment, 180 days).
+MAX_BODY = 10 * 1024 * 1024
+
+# The per-request budget (§2): 1 s for normal calls, 10 s for the reset/import
+# endpoints. setup() bounds a stalled connection at the same 10 s hard cap.
+NORMAL_REQUEST_TIMEOUT = 1.0
+TEST_REQUEST_TIMEOUT = 10.0
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "exposure"
-    timeout = 10  # socket read timeout (§2: per-request timeout 1 s for normal calls)
+    timeout = TEST_REQUEST_TIMEOUT  # hard cap per connection (§2)
 
     def log_message(self, *args):
         pass
 
+    def setup(self):
+        # Bound every request: a stalled client must never hold a thread past the cap.
+        super().setup()
+        try:
+            self.connection.settimeout(self.timeout)
+        except Exception:
+            pass
+
+    def handle_one_request(self):
+        # One request per connection: a half-read body or a double response would
+        # otherwise corrupt the next reply on the same socket (§4).
+        self._responded = False
+        try:
+            super().handle_one_request()
+        except Exception:
+            # A request that failed before or during dispatch must still end cleanly,
+            # not kill the thread. Log it so the server log shows what happened.
+            traceback.print_exc()
+            if not self._responded:
+                try:
+                    self.fail(500, "internal_error", "unexpected error")
+                except Exception:
+                    pass
+        self.close_connection = True
+
     # ---- plumbing ----
     def send_json(self, status, payload=None):
-        body = b"" if payload is None else json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        if body:
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body:
-            try:
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+        # Never send two responses on one connection.
+        if getattr(self, "_responded", False):
+            return
+        self._responded = True
+        try:
+            body = b"" if payload is None else json.dumps(payload).encode("utf-8")
+        except (TypeError, ValueError):
+            body = b""
+        try:
+            self.send_response(status)
+            if body:
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if body:
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
+                    pass
+        except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
+            # The client is gone; nothing can be sent. Not worth a crash.
+            pass
+        self.close_connection = True
+
+    def send_error(self, code, message=None, explain=None):
+        # The stdlib skips the status line entirely when the request line was
+        # unparseable (request_version defaults to HTTP/0.9), leaving raw headers with
+        # no status line — never omit it.
+        self.request_version = "HTTP/1.1"
+        # BaseHTTPRequestHandler's default sends an HTML page. The service's contract
+        # (§4) is the JSON error shape, so every stdlib-generated error goes through it.
+        code_map = {
+            400: "bad_request",
+            408: "bad_request",
+            413: "validation_failed",
+            416: "bad_request",
+            429: "bad_request",
+            421: "bad_request",
+            431: "bad_request",
+            500: "internal_error",
+            501: "method_not_allowed",
+            505: "bad_request",
+        }
+        code_name = code_map.get(code, "bad_request")
+        short = str(message)[:200] if message else code_name
+        try:
+            self.send_json(code, {"error": {"code": code_name, "message": short}})
+        except Exception:
+            pass
 
     def fail(self, status, code, message=None):
-        self.send_json(status, {"error": {"code": code, "message": message or code}})
+        self.send_json(status, {"error": {"code": code, "message": (message or code)[:500]}})
 
     def read_body(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        return self.rfile.read(length) if length else b""
+        """The raw request body. Sends the 422 and returns None when the body cannot be
+        read or is not shaped as a JSON-carried request (§4: a malformed body is
+        422 validation_failed)."""
+        header = self.headers.get("Content-Length")
+        if header is None:
+            # No Content-Length header: for POST the body is empty.
+            return b""
+        header = header.strip()
+        try:
+            length = int(header)
+        except (ValueError, OverflowError):
+            self.fail(422, "validation_failed", "malformed Content-Length")
+            return None
+        if length < 0 or length > MAX_BODY:
+            self.fail(422, "validation_failed", "body too large")
+            return None
+        try:
+            path = urlsplit(self.path).path
+        except Exception:
+            path = ""
+        budget = TEST_REQUEST_TIMEOUT if path.startswith("/_test/") else NORMAL_REQUEST_TIMEOUT
+        deadline = time.monotonic() + budget
+        raw = b""
+        while len(raw) < length:
+            remaining = length - len(raw)
+            time_left = deadline - time.monotonic()
+            if time_left <= 0:
+                self.fail(422, "validation_failed", "request body incomplete")
+                return None
+            try:
+                self.connection.settimeout(time_left)
+            except Exception:
+                pass
+            try:
+                chunk = self.rfile.read(remaining)
+            except (socket.timeout, TimeoutError):
+                self.fail(422, "validation_failed", "request body incomplete")
+                return None
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return None  # the client went away mid-body; nothing to send
+            if not chunk:
+                self.fail(422, "validation_failed", "request body incomplete")
+                return None
+            raw += chunk
+        return raw
 
     def body_json(self):
         """The JSON object in the request body. A non-object or non-JSON body is the
         caller's 422 validation_failed (§4). Sends the 422 and returns None on failure."""
         raw = self.read_body()
+        if raw is None:
+            return None
         if not raw:
             return {}
         try:
@@ -221,7 +351,9 @@ class Handler(BaseHTTPRequestHandler):
     def caller_identity(self, caller):
         """§12: the caller, not its token — keys survive a token refresh."""
         if caller["role"] == "team":
-            return "team:" + caller["team_id"]
+            # A team grant without a team_id should never happen, but it must not crash.
+            team_id = caller.get("team_id") or caller.get("token") or "unknown"
+            return "team:" + team_id
         return caller["role"]
 
     def check_day(self, day):
@@ -278,20 +410,29 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- dispatch ----
     def _dispatch(self, method):
-        handler, groups, query, status = find(method, self.path)
-        if handler is None:
-            if status == 405:
-                self.fail(405, "method_not_allowed")
-            else:
-                self.fail(404, "not_found")
-            return
         try:
-            handler(self, *groups, query=query)
-        except Exception:
+            handler, groups, query, status = find(method, self.path)
+            if handler is None:
+                if status == 405:
+                    self.fail(405, "method_not_allowed")
+                else:
+                    self.fail(404, "not_found")
+                return
             try:
-                self.fail(500, "internal_error", "unexpected error")
+                handler(self, *groups, query=query)
             except Exception:
-                pass
+                # A part that fails must never take the service down with it. Log it,
+                # then answer 500 only if nothing has been sent yet (§4).
+                traceback.print_exc()
+                if not getattr(self, "_responded", False):
+                    self.fail(500, "internal_error", "unexpected error")
+        except Exception:
+            traceback.print_exc()
+            if not getattr(self, "_responded", False):
+                try:
+                    self.fail(500, "internal_error", "unexpected error")
+                except Exception:
+                    pass
 
     def do_GET(self):
         self._dispatch("GET")
