@@ -597,6 +597,7 @@ def main():
         "parts.state_transfer",
         "parts.yanks",
         "parts.dashboard",
+        "parts.acceptances",
     ])
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 

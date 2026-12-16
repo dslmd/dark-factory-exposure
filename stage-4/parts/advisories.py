@@ -117,9 +117,12 @@ def advisories_post(self, query=None):
             "package": body["package"],
             "ranges": ranges,
             "severity": severity,
+            "published_ranges": [dict(r) for r in ranges],
+            "published_severity": severity,
             "likelihood": likelihood,
             "published_day": day,
             "exploited_day": None,
+            "exploited_request_day": None,
             "amended_day": None,
             "withdrawn_day": None,
             "amendments": [],
@@ -313,6 +316,7 @@ def exploited_post(self, advisory_id, query=None):
             return self.send_json(409, payload)
 
         advisory["exploited_day"] = since if since is not None else day
+        advisory["exploited_request_day"] = day
         advisory["exploited_seq"] = next_seq()
         payload = {"advisory": _advisory_json(advisory)}
         self.store_response(caller, key, path, body, 200, payload)
