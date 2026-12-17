@@ -4,7 +4,7 @@ An eight-seat coding-agent factory in BAND Desktop. A person posts one job messa
 
 ## Model
 
-Every seat runs the same open-weight model, **inkling mini** (`inkling-2-mini-local`). It is served locally on an NVIDIA DGX Spark and driven through the OpenCode runtime.
+Every seat, all eight, runs the same open-weight model, **Inkling-2-Mini** (26.4 B total parameters), served as `inkling-2-mini-local`. It runs locally on an NVIDIA DGX Spark and is driven through the OpenCode runtime. At 26.4 B parameters, the entry qualifies for the small-model pool.
 
 ## Seats and generic mandates
 
@@ -79,7 +79,7 @@ The tools are in `factory-kit/` (its README lists every file). The scripts were 
 ## What we reused
 
 - Open-source tools: BAND Desktop and CLI, OpenCode (agent runtime), Colima and Docker (container proof), git.
-- Model: inkling mini (open weights), served on our own NVIDIA DGX Spark.
+- Model: Inkling-2-Mini (open weights, 26.4 B total parameters), served on our own NVIDIA DGX Spark.
 - The organizers' scaffold (first commit, unchanged) and their `harness` check command.
 - Our own earlier work: the eight mandates and team rules, and the check scripts in `factory-kit/work/harness/` (job setup, checks, status, offline start, page check), all built before kick-off.
 
